@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { QuotesBoard } from "@/components/quotes/QuotesBoard";
 
 export default function QuotesPage() {
-  return <ModulePlaceholder title="Quotes" />;
+  return <QuotesBoard />;
 }

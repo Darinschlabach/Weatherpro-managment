@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { LogOut, X } from "lucide-react";
 import { ContactAvatar } from "@/components/contacts/ContactAvatar";
-import { NavIcon } from "@/components/layout/NavIcon";
-import { isNavItemActive, mainNavItems, settingsNavItems } from "@/lib/navigation";
+import { AppNavList } from "@/components/layout/AppNavList";
+import { mainNavItems, settingsNavItems } from "@/lib/navigation";
 
 type MobileNavigationDrawerProps = {
   open: boolean;
@@ -15,15 +13,7 @@ type MobileNavigationDrawerProps = {
   onClose: () => void;
 };
 
-function navClassName(active: boolean) {
-  return `flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition ${
-    active ? "bg-brand-50 text-brand-800" : "text-slate-700 hover:bg-slate-50"
-  }`;
-}
-
 export function MobileNavigationDrawer({ open, displayName, role, onClose }: MobileNavigationDrawerProps) {
-  const pathname = usePathname();
-
   useEffect(() => {
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
@@ -74,42 +64,10 @@ export function MobileNavigationDrawer({ open, displayName, role, onClose }: Mob
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          <div className="space-y-1">
-            {mainNavItems.map((item) => {
-              const active = isNavItemActive(pathname, item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={navClassName(active)}
-                  onClick={onClose}
-                >
-                  <NavIcon name={item.icon} className="h-[18px] w-[18px]" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </div>
+          <AppNavList items={mainNavItems} variant="drawer" onNavigate={onClose} />
 
           <p className="mb-2 mt-6 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">Settings</p>
-          <div className="space-y-1">
-            {settingsNavItems.map((item) => {
-              const active = isNavItemActive(pathname, item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={navClassName(active)}
-                  onClick={onClose}
-                >
-                  <NavIcon name={item.icon} className="h-[18px] w-[18px]" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </div>
+          <AppNavList items={settingsNavItems} variant="drawer" onNavigate={onClose} />
         </nav>
 
         <div className="mt-auto border-t border-slate-100 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">

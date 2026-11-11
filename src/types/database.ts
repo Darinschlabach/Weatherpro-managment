@@ -119,6 +119,66 @@ export type Database = {
         } & Record<string, unknown>;
         Relationships: [];
       };
+      employees: {
+        Row: {
+          id: string;
+          first_name: string;
+          last_name: string;
+          display_name: string;
+          job_title: string;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        } & Record<string, unknown>;
+        Insert: {
+          id?: string;
+          first_name?: string;
+          last_name?: string;
+          display_name?: string;
+          job_title?: string;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        } & Record<string, unknown>;
+        Update: {
+          id?: string;
+          first_name?: string;
+          last_name?: string;
+          display_name?: string;
+          job_title?: string;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        } & Record<string, unknown>;
+        Relationships: [];
+      };
+      time_clock_entries: {
+        Row: {
+          id: string;
+          employee_id: string;
+          clocked_in_at: string;
+          clocked_out_at: string | null;
+          created_at: string;
+          updated_at: string;
+        } & Record<string, unknown>;
+        Insert: {
+          id?: string;
+          employee_id: string;
+          clocked_in_at?: string;
+          clocked_out_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        } & Record<string, unknown>;
+        Update: {
+          id?: string;
+          employee_id?: string;
+          clocked_in_at?: string;
+          clocked_out_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        } & Record<string, unknown>;
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;

@@ -1,6 +1,8 @@
-import { DashboardGreeting } from "@/components/dashboard/DashboardGreeting";
+import { DashboardBoard } from "@/components/dashboard/DashboardBoard";
 import { requireUser } from "@/lib/auth";
 import { profileDisplayName } from "@/lib/roles";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { employeeDisplayName, mapTimeClockSchemaError, type TimeClockEmployeeRow } from "@/lib/time-clock";
 
 type DashboardPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -11,6 +13,19 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   const params = (await searchParams) ?? {};
   const error = typeof params.error === "string" ? params.error : "";
   const name = profileDisplayName({ ...profile, email: user.email ?? profile.email });
+  const supabase = await createSupabaseServerClient();
+  const { data, error: employeeLoadError } = await supabase
+    .from("employees")
+    .select("id, first_name, last_name, display_name, job_title")
+    .eq("is_active", true)
+    .order("display_name", { ascending: true });
+  const employees = employeeLoadError
+    ? []
+    : ((data ?? []) as TimeClockEmployeeRow[]).map((employee) => ({
+        id: employee.id,
+        name: employeeDisplayName(employee),
+        jobTitle: (employee.job_title ?? "").trim(),
+      }));
 
   return (
     <div>
@@ -19,7 +34,11 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           {error}
         </p>
       ) : null}
-      <DashboardGreeting name={name} />
+      <DashboardBoard
+        name={name}
+        employees={employees}
+        employeeError={employeeLoadError ? mapTimeClockSchemaError(employeeLoadError.message) : ""}
+      />
     </div>
   );
 }

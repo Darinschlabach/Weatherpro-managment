@@ -23,13 +23,13 @@ export function AppShell({ displayName, role, children }: AppShellProps) {
 
   return (
     <div className="flex h-dvh max-h-dvh overflow-hidden bg-white">
-      <aside className="hidden h-full w-[208px] shrink-0 border-r border-brand-200 bg-brand-100 p-3 md:block">
+      <aside className="sticky top-0 hidden h-dvh w-[208px] shrink-0 overflow-hidden border-r border-brand-200 bg-brand-100 p-3 md:block">
         <AppSidebar displayName={displayName} role={role} />
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <MobileHeader menuOpen={mobileOpen} onOpenMenu={() => setMobileOpen(true)} />
-        <main className="min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto bg-white px-4 py-4 md:p-6">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col contain-paint overflow-x-auto overflow-y-auto bg-white px-4 py-4 md:p-6">
           {children}
         </main>
       </div>

@@ -1,26 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { isNavItemActive, mainNavItems, settingsNavItems } from "@/lib/navigation";
-import { NavIcon } from "@/components/layout/NavIcon";
+import { AppNavList } from "@/components/layout/AppNavList";
+import { mainNavItems, settingsNavItems } from "@/lib/navigation";
 
 type AppSidebarProps = {
   displayName: string;
   role: string;
 };
 
-function navClassName(active: boolean) {
-  return `flex items-center gap-2.5 rounded-md border-l-[3px] px-2.5 py-2 text-sm font-medium transition ${
-    active
-      ? "border-brand-800 bg-brand-700 text-white shadow-sm"
-      : "border-transparent text-brand-800 hover:bg-white/55 hover:text-brand-900"
-  }`;
-}
-
 export function AppSidebar({ displayName, role }: AppSidebarProps) {
-  const pathname = usePathname();
-
   return (
     <div className="flex h-full flex-col">
       <div className="px-2 pt-1">
@@ -31,43 +20,13 @@ export function AppSidebar({ displayName, role }: AppSidebarProps) {
       </div>
 
       <nav className="mt-6 flex-1 space-y-6 overflow-y-auto px-1">
-        <div className="space-y-1">
-          {mainNavItems.map((item) => {
-            const active = isNavItemActive(pathname, item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={navClassName(active)}
-              >
-                <NavIcon name={item.icon} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </div>
+        <AppNavList items={mainNavItems} variant="sidebar" />
 
         <div>
           <p className="mb-2 px-2.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-700/80">
             Settings
           </p>
-          <div className="space-y-1">
-            {settingsNavItems.map((item) => {
-              const active = isNavItemActive(pathname, item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={navClassName(active)}
-                >
-                  <NavIcon name={item.icon} />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </div>
+          <AppNavList items={settingsNavItems} variant="sidebar" />
         </div>
       </nav>
 

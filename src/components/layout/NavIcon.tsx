@@ -1,8 +1,10 @@
 import {
   BookOpen,
+  Briefcase,
   Boxes,
   Calendar,
   CalendarClock,
+  Clock,
   FilePenLine,
   FileText,
   LayoutDashboard,
@@ -14,12 +16,14 @@ import type { NavIconName } from "@/lib/navigation";
 
 const icons: Record<NavIconName, LucideIcon> = {
   dashboard: LayoutDashboard,
-  invoices: FileText,
   quotes: FilePenLine,
+  jobs: Briefcase,
+  invoices: FileText,
   contacts: Users,
   calendar: Calendar,
   inventory: Boxes,
   schedule: CalendarClock,
+  timeClock: Clock,
   catalogue: BookOpen,
   admin: Shield,
 };

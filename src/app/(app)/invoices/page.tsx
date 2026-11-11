@@ -1,5 +1,5 @@
-import { ModulePlaceholder } from "@/components/ui/ModulePlaceholder";
+import { InvoicesBoard } from "@/components/invoices/InvoicesBoard";
 
 export default function InvoicesPage() {
-  return <ModulePlaceholder title="Invoices" />;
+  return <InvoicesBoard />;
 }

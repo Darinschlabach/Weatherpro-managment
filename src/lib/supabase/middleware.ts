@@ -33,6 +33,11 @@ function signOutRedirect(request: NextRequest, sessionResponse: NextResponse) {
 }
 
 function configurationMissingResponse(hint: string) {
+  const isVercel = Boolean(process.env.VERCEL);
+  const instructions = isVercel
+    ? "Add these in Vercel → Settings → Environment Variables for Production and Preview, then Redeploy:"
+    : "Confirm these are set in .env.local in the project root, then restart a single npm run dev process:";
+
   return new NextResponse(
     `<!doctype html>
 <html lang="en">
@@ -45,7 +50,7 @@ function configurationMissingResponse(hint: string) {
     <main style="max-width:40rem;margin:4rem auto;padding:2rem;background:#fff;border:1px solid #e2e8f0;border-radius:12px">
       <p style="margin:0;font-size:1.75rem;font-weight:700;color:#185c86">Weatherpro</p>
       <h1 style="margin:1.25rem 0 0;font-size:1.25rem">Missing server configuration</h1>
-      <p style="line-height:1.6">Add these in Vercel → Settings → Environment Variables for Production and Preview, then Redeploy:</p>
+      <p style="line-height:1.6">${instructions}</p>
       <ul>
         <li>NEXT_PUBLIC_SUPABASE_URL</li>
         <li>NEXT_PUBLIC_SUPABASE_ANON_KEY</li>

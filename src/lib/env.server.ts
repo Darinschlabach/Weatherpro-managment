@@ -1,7 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
-import { getPublicEnv, type PublicEnv } from "@/lib/env";
+import { EnvConfigError, getPublicEnv, type PublicEnv } from "@/lib/env";
 
 function trimEnvString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -22,13 +22,13 @@ export function getServerEnv(): ServerEnv {
   });
 
   if (!parsed.success) {
-    throw new Error(
+    throw new EnvConfigError(
       "SUPABASE_SERVICE_ROLE_KEY is required for privileged server operations. Add it to .env.local and never prefix it with NEXT_PUBLIC_.",
     );
   }
 
   if (process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error("The service role key must never be exposed through NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY.");
+    throw new EnvConfigError("The service role key must never be exposed through NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY.");
   }
 
   return {
