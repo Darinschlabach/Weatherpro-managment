@@ -11,6 +11,8 @@ export type TimeClockEmployee = {
   lastName: string;
   displayName: string;
   jobTitle: string;
+  isSalary: boolean;
+  salaryClearedDates: string[];
   clockedIn: boolean;
   since: string | null;
   lastOut: string | null;
@@ -23,6 +25,8 @@ export type TimeClockEmployeeRow = {
   last_name: string;
   display_name: string;
   job_title: string;
+  is_salary?: boolean;
+  salary_cleared_dates?: string[] | null;
 };
 
 export type TimeClockEntryRow = {
@@ -47,6 +51,9 @@ const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
 export function mapTimeClockSchemaError(message: string) {
   const lower = message.toLowerCase();
+  if (lower.includes("is_salary") || lower.includes("salary_cleared_dates")) {
+    return "A time clock salary update is missing. Run supabase/migrations/0006_employee_salary.sql and 0007_time_clock_reset.sql in the Supabase SQL Editor, then refresh.";
+  }
   if (lower.includes("employees") || lower.includes("time_clock_entries") || lower.includes("schema cache") || lower.includes("does not exist")) {
     return "The time clock employee tables are missing. Run supabase/migrations/0005_time_clock_employees.sql in the Supabase SQL Editor, then refresh.";
   }
@@ -86,6 +93,10 @@ export function buildTimeClockEmployees(
         lastName: employee.last_name,
         displayName: employeeDisplayName(employee),
         jobTitle: employee.job_title.trim(),
+        isSalary: Boolean(employee.is_salary),
+        salaryClearedDates: Array.isArray(employee.salary_cleared_dates)
+          ? employee.salary_cleared_dates.filter((value): value is string => typeof value === "string")
+          : [],
         clockedIn: Boolean(open),
         since: open?.clockedInAt ?? null,
         lastOut: lastCompleted?.clockedOutAt ?? null,
@@ -195,9 +206,33 @@ export function listHistoryWeeks(now = new Date()): HistoryWeek[] {
   return weeks.reverse();
 }
 
-export function buildWeekRows(entries: TimeClockEntry[], now = new Date(), weekDate = now): WeekDayRow[] {
+/** Fixed salaried shift: 6:00 AM – 2:00 PM (8 hours), Mon–Fri. */
+export const SALARY_CLOCK_IN = "06:00";
+export const SALARY_CLOCK_OUT = "14:00";
+const SALARY_DAY_MS = 8 * 60 * 60 * 1000;
+
+export function salaryShiftTimes(date: Date) {
+  const clockIn = new Date(date);
+  clockIn.setHours(6, 0, 0, 0);
+  const clockOut = new Date(date);
+  clockOut.setHours(14, 0, 0, 0);
+  return {
+    clockIn: clockIn.toISOString(),
+    clockOut: clockOut.toISOString(),
+    totalMs: SALARY_DAY_MS,
+  };
+}
+
+export function buildWeekRows(
+  entries: TimeClockEntry[],
+  now = new Date(),
+  weekDate = now,
+  options?: { isSalary?: boolean; clearedDateKeys?: string[] },
+): WeekDayRow[] {
   const weekStart = startOfWeek(weekDate);
   const todayKey = dateKey(now);
+  const isSalary = Boolean(options?.isSalary);
+  const cleared = new Set(options?.clearedDateKeys ?? []);
 
   return WEEKDAY_LABELS.map((weekday, index) => {
     const date = new Date(weekStart);
@@ -206,6 +241,7 @@ export function buildWeekRows(entries: TimeClockEntry[], now = new Date(), weekD
     const dayStart = new Date(date);
     const dayEnd = new Date(date);
     dayEnd.setHours(23, 59, 59, 999);
+    const isWeekday = index < 5;
 
     const dayEntries = entries
       .filter((entry) => {
@@ -221,6 +257,22 @@ export function buildWeekRows(entries: TimeClockEntry[], now = new Date(), weekD
     }, 0);
     const hasAnyTime = dayEntries.length > 0;
 
+    // Salaried weekdays always show the fixed 6am–2pm / 8hr day (40hr week),
+    // even if earlier hourly punches existed before a midweek pay-type switch.
+    if (isSalary && isWeekday && !cleared.has(key)) {
+      const shift = salaryShiftTimes(date);
+      return {
+        date,
+        dateKey: key,
+        label: `${weekday}, ${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`,
+        isToday: key === todayKey,
+        entryId: primary?.id ?? null,
+        clockIn: shift.clockIn,
+        clockOut: shift.clockOut,
+        totalMs: shift.totalMs,
+      };
+    }
+
     return {
       date,
       dateKey: key,
@@ -230,6 +282,28 @@ export function buildWeekRows(entries: TimeClockEntry[], now = new Date(), weekD
       clockIn: primary?.clockedInAt ?? null,
       clockOut: primary?.clockedOutAt ?? null,
       totalMs: hasAnyTime ? totalMs : null,
+    };
+  });
+}
+
+/** Mon–Fri date keys for the week containing `weekDate`. */
+export function weekdayKeysForWeek(weekDate = new Date()) {
+  const weekStart = startOfWeek(weekDate);
+  return Array.from({ length: 5 }, (_, index) => {
+    const date = new Date(weekStart);
+    date.setDate(weekStart.getDate() + index);
+    return { date, dateKey: dateKey(date) };
+  });
+}
+
+/** Build fixed salary punch rows for Mon–Fri of the given week. */
+export function buildSalaryWeekEntryRows(employeeId: string, weekDate = new Date()) {
+  return weekdayKeysForWeek(weekDate).map(({ date }) => {
+    const shift = salaryShiftTimes(date);
+    return {
+      employee_id: employeeId,
+      clocked_in_at: shift.clockIn,
+      clocked_out_at: shift.clockOut,
     };
   });
 }

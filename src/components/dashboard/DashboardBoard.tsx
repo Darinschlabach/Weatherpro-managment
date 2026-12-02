@@ -7,15 +7,13 @@ import { contactInitials } from "@/lib/contacts";
 import { firstNameFromDisplay, greetingForHour } from "@/lib/greeting";
 import {
   assignJobToCrew,
+  assignmentsFromJobs,
   crewIds,
-  emptyCrewAssignments,
-  jobBucketsChanged,
   jobsInOrder,
-  readAllJobs,
-  readCrewAssignments,
-  readJobBuckets,
+  saveCrewMemberPlacement,
   type CrewAssignments,
   type CrewId,
+  type MemberPlacements as MemberIdPlacements,
 } from "@/lib/jobPlacements";
 import type { Job } from "@/lib/jobs";
 
@@ -58,21 +56,18 @@ type DragState = DragItem & {
   crewId: CrewId | null;
 };
 
-const crews: Crew[] = [
-  { id: "foam", name: "Foam Crew", icon: SprayCan },
-  { id: "walls", name: "Walls Crew", icon: Building2 },
+const topCrews: Crew[] = [
+  { id: "walls-1", name: "Walls Crew 1", icon: Building2 },
+  { id: "walls-2", name: "Walls Crew 2", icon: Building2 },
   { id: "attic", name: "Attic Crew", icon: House },
   { id: "prep", name: "Prep Crew", icon: Brush },
 ];
 
-const defaultMembers: MemberPlacements = {
-  foam: [],
-  walls: [],
-  attic: [],
-  prep: [],
-};
-
-const memberKey = "weatherpro-crew-members";
+const bottomCrews: Crew[] = [
+  { id: "foam-1", name: "Foam Crew 1", icon: SprayCan },
+  { id: "foam-2", name: "Foam Crew 2", icon: SprayCan },
+  { id: "foam-3", name: "Foam Crew 3", icon: SprayCan },
+];
 
 export type DashboardEmployee = {
   id: string;
@@ -101,88 +96,66 @@ function crewAt(x: number, y: number) {
 }
 
 function emptyMembers(): MemberPlacements {
-  return { foam: [], walls: [], attic: [], prep: [] };
+  return Object.fromEntries(crewIds.map((crew) => [crew, []])) as unknown as MemberPlacements;
 }
 
-function readStoredIds(): Record<CrewId, string[]> {
-  const next: Record<CrewId, string[]> = { foam: [], walls: [], attic: [], prep: [] };
-  if (typeof window === "undefined") return next;
-  try {
-    const value = JSON.parse(sessionStorage.getItem(memberKey) ?? "");
-    for (const crew of crewIds) {
-      const ids = Array.isArray(value?.[crew]) ? value[crew] : [];
-      next[crew] = ids.filter((id: unknown): id is string => typeof id === "string");
-    }
-  } catch {
-    return next;
-  }
-  return next;
-}
-
-function membersFromStorage(roster: DashboardEmployee[]): MemberPlacements {
+function membersFromIds(roster: DashboardEmployee[], ids: MemberIdPlacements): MemberPlacements {
   const allowed = new Map(roster.map((employee) => [employee.id, employee]));
-  const stored = readStoredIds();
   const next = emptyMembers();
-  let legacy = false;
   for (const crew of crewIds) {
-    for (const id of stored[crew]) {
+    for (const id of ids[crew] ?? []) {
       const employee = allowed.get(id);
-      if (!employee) {
-        legacy = true;
-        continue;
-      }
+      if (!employee) continue;
       next[crew].push({ id: employee.id, initials: contactInitials(employee.name), name: employee.name });
     }
   }
-  if (legacy && typeof window !== "undefined") writeMembers(next);
   return next;
-}
-
-function writeMembers(next: MemberPlacements) {
-  const stored: Record<CrewId, string[]> = { foam: [], walls: [], attic: [], prep: [] };
-  for (const crew of crewIds) stored[crew] = next[crew].map((member) => member.id);
-  sessionStorage.setItem(memberKey, JSON.stringify(stored));
 }
 
 export function DashboardBoard({
   name,
   employees,
   employeeError = "",
+  initialJobs,
+  initialMemberIds,
+  loadError = "",
+  openQueue = false,
 }: {
   name: string;
   employees: DashboardEmployee[];
   employeeError?: string;
+  initialJobs: Job[];
+  initialMemberIds: MemberIdPlacements;
+  loadError?: string;
+  openQueue?: boolean;
 }) {
   const now = useMemo(() => new Date(), []);
   const greeting = greetingForHour(now.getHours());
   const firstName = firstNameFromDisplay(name);
-  const [queueOpen, setQueueOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(openQueue);
   const [addOpen, setAddOpen] = useState(false);
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [queueJobs, setQueueJobs] = useState<Job[]>([]);
-  const [assignments, setAssignments] = useState<CrewAssignments>(emptyCrewAssignments);
-  const [members, setMembers] = useState<MemberPlacements>(defaultMembers);
+  const [jobs, setJobs] = useState<Job[]>(initialJobs);
+  const [assignments, setAssignments] = useState<CrewAssignments>(() => assignmentsFromJobs(initialJobs));
+  const [members, setMembers] = useState<MemberPlacements>(() => membersFromIds(employees, initialMemberIds));
   const [locked, setLocked] = useState(true);
   const [dragging, setDragging] = useState<DragState | null>(null);
+  const queueJobs = useMemo(
+    () => jobs.filter((job) => job.boardLocation === "queue").sort((a, b) => a.sortOrder - b.sortOrder),
+    [jobs],
+  );
 
   useEffect(() => {
-    const refresh = () => {
-      const buckets = readJobBuckets();
-      const nextAssignments = readCrewAssignments();
-      const nextJobs = readAllJobs();
-      setJobs(nextJobs);
-      setQueueJobs(jobsInOrder(nextJobs, buckets.queue, buckets.deleted));
-      setAssignments(nextAssignments);
-    };
-    refresh();
-    if (new URLSearchParams(window.location.search).get("queue") === "open") setQueueOpen(true);
-    window.addEventListener(jobBucketsChanged, refresh);
-    return () => window.removeEventListener(jobBucketsChanged, refresh);
-  }, []);
+    setJobs(initialJobs);
+    setAssignments(assignmentsFromJobs(initialJobs));
+  }, [initialJobs]);
 
   useEffect(() => {
-    setMembers(membersFromStorage(employees));
-  }, [employees]);
+    setMembers(membersFromIds(employees, initialMemberIds));
+  }, [employees, initialMemberIds]);
+
+  useEffect(() => {
+    if (openQueue) setQueueOpen(true);
+  }, [openQueue]);
 
   useEffect(() => {
     if (!queueOpen && !addOpen) return;
@@ -200,20 +173,23 @@ export function DashboardBoard({
       const next = emptyMembers();
       for (const key of crewIds) next[key] = current[key].filter((item) => item.id !== member.id);
       next[crew] = [...next[crew], member];
-      writeMembers(next);
       return next;
     });
+    void saveCrewMemberPlacement(member.id, crew).catch(() => undefined);
   }
 
   function startDrag(event: ReactPointerEvent<HTMLElement>, item: DragItem) {
-    if (locked || event.button !== 0) return;
+    // Queue / Add Employee can always assign onto crews. Moving items already on a crew still needs unlock.
+    if (event.button !== 0) return;
+    if (locked && item.sourceCrew !== null) return;
     if ((event.target as HTMLElement).closest("[data-job-menu]")) return;
     event.preventDefault();
 
+    const target = event.currentTarget;
     const pointerId = event.pointerId;
     const startX = event.clientX;
     const startY = event.clientY;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
     const offsetX = startX - rect.left;
     const offsetY = startY - rect.top;
     const width = rect.width;
@@ -221,8 +197,17 @@ export function DashboardBoard({
     let started = false;
     let moved = false;
 
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // Some browsers throw if capture is unsupported for this pointer.
+    }
+
     const begin = (x: number, y: number) => {
-      if (!started) started = true;
+      if (!started) {
+        started = true;
+        if (locked) setLocked(false);
+      }
       if (Math.hypot(x - startX, y - startY) >= dragSlop) moved = true;
       setDragging({ ...item, x, y, offsetX, offsetY, width, height, crewId: moved ? crewAt(x, y) : null });
     };
@@ -241,11 +226,41 @@ export function DashboardBoard({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
+      try {
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore release errors after the node unmounts.
+      }
       if (started && moved) {
         const crewId = crewAt(ev.clientX, ev.clientY);
         if (crewId && crewId !== item.sourceCrew) {
-          if (item.kind === "job") assignJobToCrew(item.job.id, crewId);
-          else placeMember(item.member, crewId);
+          if (item.kind === "job") {
+            setJobs((current) => {
+              const next = current.map((job) =>
+                job.id === item.job.id
+                  ? {
+                      ...job,
+                      boardLocation: "crew" as const,
+                      crewId,
+                      sortOrder: current.filter((row) => row.boardLocation === "crew" && row.crewId === crewId).length,
+                    }
+                  : job,
+              );
+              setAssignments(assignmentsFromJobs(next));
+              return next;
+            });
+            void assignJobToCrew(item.job.id, crewId).then((updated) => {
+              setJobs((current) => {
+                const next = current.map((job) => (job.id === updated.id ? updated : job));
+                setAssignments(assignmentsFromJobs(next));
+                return next;
+              });
+            });
+            if (item.sourceCrew === null) setQueueOpen(false);
+          } else {
+            placeMember(item.member, crewId);
+            if (item.sourceCrew === null) setAddOpen(false);
+          }
         }
       }
       setDragging(null);
@@ -258,6 +273,11 @@ export function DashboardBoard({
 
   return (
     <div>
+      {loadError ? (
+        <p className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {loadError}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-slate-900">
@@ -268,7 +288,10 @@ export function DashboardBoard({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => setAddOpen(true)}
+            onClick={() => {
+              setLocked(false);
+              setAddOpen(true);
+            }}
             className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50"
           >
             Add Employee
@@ -286,7 +309,10 @@ export function DashboardBoard({
           </button>
           <button
             type="button"
-            onClick={() => setQueueOpen(true)}
+            onClick={() => {
+              setLocked(false);
+              setQueueOpen(true);
+            }}
             className="inline-flex h-10 items-center rounded-lg bg-brand-800 px-4 text-sm font-semibold text-white hover:bg-brand-900"
           >
             Open Queue
@@ -298,27 +324,44 @@ export function DashboardBoard({
         </div>
       </div>
 
-      <div className="mt-6 grid items-start gap-4 lg:grid-cols-2 xl:grid-cols-4">
-        {crews.map((crew) => (
-          <CrewCard
-            key={crew.id}
-            crew={crew}
-            members={members[crew.id].filter((member) => employees.some((employee) => employee.id === member.id))}
-            jobs={jobsInOrder(jobs, assignments[crew.id])}
-            dragging={dragging}
-            locked={locked}
-            onDragEmployee={(event, member) => startDrag(event, { kind: "employee", member, sourceCrew: crew.id })}
-            onDragJob={(event, job) => startDrag(event, { kind: "job", job, sourceCrew: crew.id })}
-          />
-        ))}
+      <div className="mt-6 space-y-4">
+        <div className="grid items-start gap-4 lg:grid-cols-2 xl:grid-cols-4">
+          {topCrews.map((crew) => (
+            <CrewCard
+              key={crew.id}
+              crew={crew}
+              members={members[crew.id].filter((member) => employees.some((employee) => employee.id === member.id))}
+              jobs={jobsInOrder(jobs, assignments[crew.id])}
+              dragging={dragging}
+              locked={locked}
+              onDragEmployee={(event, member) => startDrag(event, { kind: "employee", member, sourceCrew: crew.id })}
+              onDragJob={(event, job) => startDrag(event, { kind: "job", job, sourceCrew: crew.id })}
+            />
+          ))}
+        </div>
+        <div className="grid items-start gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {bottomCrews.map((crew) => (
+            <CrewCard
+              key={crew.id}
+              crew={crew}
+              members={members[crew.id].filter((member) => employees.some((employee) => employee.id === member.id))}
+              jobs={jobsInOrder(jobs, assignments[crew.id])}
+              dragging={dragging}
+              locked={locked}
+              onDragEmployee={(event, member) => startDrag(event, { kind: "employee", member, sourceCrew: crew.id })}
+              onDragJob={(event, job) => startDrag(event, { kind: "job", job, sourceCrew: crew.id })}
+            />
+          ))}
+        </div>
       </div>
 
-      {addOpen && !dragging ? (
+      {addOpen ? (
         <EmployeeList
           employees={employees.filter((employee) => !crewIds.some((crew) => members[crew].some((member) => member.id === employee.id)))}
           empty={employees.length === 0 ? "No employees on the time clock." : "No employees left to add."}
           error={employeeError}
-          locked={locked}
+          locked={false}
+          dragging={Boolean(dragging)}
           onClose={() => setAddOpen(false)}
           onHold={(event, employee) =>
             startDrag(event, {
@@ -335,10 +378,11 @@ export function DashboardBoard({
         />
       ) : null}
 
-      {queueOpen && !dragging ? (
+      {queueOpen ? (
         <QueuePopup
           jobs={queueJobs}
-          locked={locked}
+          locked={false}
+          dragging={Boolean(dragging)}
           onClose={() => setQueueOpen(false)}
           onHold={(event, job) => startDrag(event, { kind: "job", job, sourceCrew: null })}
         />
@@ -520,16 +564,23 @@ function CrewCard({
 function QueuePopup({
   jobs,
   locked,
+  dragging,
   onClose,
   onHold,
 }: {
   jobs: Job[];
   locked: boolean;
+  dragging: boolean;
   onClose: () => void;
   onHold: (event: ReactPointerEvent<HTMLDivElement>, job: Job) => void;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-[10vh]" onClick={onClose}>
+    <div
+      className={`fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-[10vh] ${
+        dragging ? "pointer-events-none opacity-0" : ""
+      }`}
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -594,6 +645,7 @@ function EmployeeList({
   error,
   empty,
   locked,
+  dragging,
   onClose,
   onHold,
 }: {
@@ -601,11 +653,17 @@ function EmployeeList({
   error: string;
   empty: string;
   locked: boolean;
+  dragging: boolean;
   onClose: () => void;
   onHold: (event: ReactPointerEvent<HTMLLIElement>, employee: DashboardEmployee) => void;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-[10vh]" onClick={onClose}>
+    <div
+      className={`fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 pt-[10vh] ${
+        dragging ? "pointer-events-none opacity-0" : ""
+      }`}
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"

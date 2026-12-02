@@ -1,20 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
-import {
-  emptyCrewAssignments,
-  emptyJobBuckets,
-  jobBucketsChanged,
-  jobsForBucket,
-  readAllJobs,
-  readCrewAssignments,
-  readJobBuckets,
-  type CrewAssignments,
-  type JobBuckets,
-} from "@/lib/jobPlacements";
+import { jobsForBucket } from "@/lib/jobPlacements";
 import { formatJobAmount, formatJobDate, jobStatusLabel, type Job, type JobStatus } from "@/lib/jobs";
 
 const statusClassName: Record<JobStatus, string> = {
@@ -29,25 +18,19 @@ export function JobBucketPage({
   backHref,
   backLabel,
   empty,
+  jobs: allJobs,
+  loadError,
 }: {
   bucket: "queue" | "archive";
   title: string;
   backHref: string;
   backLabel: string;
   empty: string;
+  jobs: Job[];
+  loadError?: string;
 }) {
   const router = useRouter();
-  const [jobs, setJobs] = useState<Job[]>([]);
-
-  useEffect(() => {
-    const refresh = () => {
-      const buckets = readJobBuckets();
-      setJobs(jobsForBucket(readAllJobs(), bucket, buckets));
-    };
-    refresh();
-    window.addEventListener(jobBucketsChanged, refresh);
-    return () => window.removeEventListener(jobBucketsChanged, refresh);
-  }, [bucket]);
+  const jobs = jobsForBucket(allJobs, bucket);
 
   return (
     <div>
@@ -59,6 +42,12 @@ export function JobBucketPage({
       <p className="mt-1 text-sm text-slate-500">
         {jobs.length} {jobs.length === 1 ? "job" : "jobs"}
       </p>
+
+      {loadError ? (
+        <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {loadError}
+        </p>
+      ) : null}
 
       {jobs.length === 0 ? (
         <p className="mt-8 rounded-xl border border-dashed border-slate-200 px-5 py-12 text-center text-sm text-slate-500">{empty}</p>
@@ -107,30 +96,4 @@ export function JobBucketPage({
       )}
     </div>
   );
-}
-
-export function useJobBuckets() {
-  const [buckets, setBuckets] = useState<JobBuckets>(emptyJobBuckets);
-
-  useEffect(() => {
-    const refresh = () => setBuckets(readJobBuckets());
-    refresh();
-    window.addEventListener(jobBucketsChanged, refresh);
-    return () => window.removeEventListener(jobBucketsChanged, refresh);
-  }, []);
-
-  return buckets;
-}
-
-export function useCrewAssignments() {
-  const [assignments, setAssignments] = useState<CrewAssignments>(emptyCrewAssignments);
-
-  useEffect(() => {
-    const refresh = () => setAssignments(readCrewAssignments());
-    refresh();
-    window.addEventListener(jobBucketsChanged, refresh);
-    return () => window.removeEventListener(jobBucketsChanged, refresh);
-  }, []);
-
-  return assignments;
 }

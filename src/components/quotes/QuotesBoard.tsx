@@ -16,12 +16,12 @@ import {
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import {
+  createQuoteRecord,
   formatQuoteAmount,
   formatQuoteUpdated,
   nextQuoteNumber,
   quoteDateRanges,
   quoteStatusLabel,
-  sampleQuotes,
   type Quote,
   type QuoteDateRangeId,
   type QuoteStatus,
@@ -64,9 +64,15 @@ const columnOptions: Array<{ key: keyof VisibleColumns; label: string }> = [
 const inputClassName =
   "w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none ring-brand-600 focus:ring-2";
 
-export function QuotesBoard() {
+export function QuotesBoard({
+  initialQuotes,
+  loadError,
+}: {
+  initialQuotes: Quote[];
+  loadError?: string;
+}) {
   const router = useRouter();
-  const [quotes, setQuotes] = useState<Quote[]>(sampleQuotes);
+  const [quotes, setQuotes] = useState<Quote[]>(initialQuotes);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<QuoteStatusFilter>("all");
   const [dateRange, setDateRange] = useState<QuoteDateRangeId>("all");
@@ -74,11 +80,16 @@ export function QuotesBoard() {
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState(loadError ?? "");
   const dateMenuRef = useRef<HTMLDivElement>(null);
   const columnMenuRef = useRef<HTMLDivElement>(null);
 
   useDismiss(dateMenuOpen, dateMenuRef, () => setDateMenuOpen(false));
   useDismiss(columnMenuOpen, columnMenuRef, () => setColumnMenuOpen(false));
+
+  useEffect(() => {
+    setQuotes(initialQuotes);
+  }, [initialQuotes]);
 
   const counts = useMemo(() => {
     const draft = quotes.filter((quote) => quote.status === "draft");
@@ -132,6 +143,12 @@ export function QuotesBoard() {
           New Quote
         </button>
       </div>
+
+      {error ? (
+        <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <section className="mt-5 grid overflow-hidden rounded-xl bg-[#eef3fb] sm:grid-cols-2 xl:grid-cols-4" aria-label="Quote summary">
         <SummaryStat icon={<FileText className="h-[18px] w-[18px]" aria-hidden="true" />} value={String(counts.total)} label="Total Quotes" />
@@ -345,11 +362,21 @@ export function QuotesBoard() {
       <NewQuoteDialog
         open={creating}
         onClose={() => setCreating(false)}
-        onCreate={(quote) => {
+        onCreate={async (draft) => {
+          const quote = await createQuoteRecord({
+            number: draft.number,
+            jobName: draft.jobName,
+            customer: draft.customer,
+            address: draft.address,
+            amount: draft.amount,
+            status: draft.status,
+          });
           setQuotes((current) => [quote, ...current]);
           setCreating(false);
           setStatusFilter("all");
           setQuery("");
+          setError("");
+          router.push(`/quotes/${quote.id}`);
         }}
         nextNumber={nextQuoteNumber(quotes)}
       />
@@ -391,7 +418,7 @@ function NewQuoteDialog({
   open: boolean;
   nextNumber: string;
   onClose: () => void;
-  onCreate: (quote: Quote) => void;
+  onCreate: (quote: Quote) => Promise<void>;
 }) {
   const formId = useId();
   const [jobName, setJobName] = useState("");
@@ -400,6 +427,7 @@ function NewQuoteDialog({
   const [amount, setAmount] = useState("");
   const [status, setStatus] = useState<Exclude<QuoteStatus, "lost">>("draft");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -409,9 +437,10 @@ function NewQuoteDialog({
     setAmount("");
     setStatus("draft");
     setError("");
+    setSaving(false);
   }, [open]);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsedAmount = Number(amount.replace(/[$,\s]/g, ""));
     if (!jobName.trim() || !customer.trim()) {
@@ -422,21 +451,27 @@ function NewQuoteDialog({
       setError("Enter an amount greater than zero.");
       return;
     }
-    onCreate({
-      id: nextNumber.toLowerCase(),
-      number: nextNumber,
-      jobName: jobName.trim(),
-      customer: customer.trim(),
-      address: address.trim(),
-      amount: Math.round(parsedAmount),
-      status,
-      updatedHoursAgo: 0,
-    });
+    try {
+      setSaving(true);
+      await onCreate({
+        id: "pending",
+        number: nextNumber,
+        jobName: jobName.trim(),
+        customer: customer.trim(),
+        address: address.trim(),
+        amount: Math.round(parsedAmount),
+        status,
+        updatedHoursAgo: 0,
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to create quote.");
+      setSaving(false);
+    }
   }
 
   return (
-    <Modal title="New Quote" description={`This quote will be saved as ${nextNumber} for this session.`} open={open} onClose={onClose}>
-      <form id={formId} className="space-y-3" onSubmit={handleSubmit}>
+    <Modal title="New Quote" description={`This quote will be saved as ${nextNumber}.`} open={open} onClose={onClose}>
+      <form id={formId} className="space-y-3" onSubmit={(event) => void handleSubmit(event)}>
         {error ? (
           <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
             {error}
@@ -460,8 +495,12 @@ function NewQuoteDialog({
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">
             Cancel
           </button>
-          <button type="submit" className="rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-900">
-            Create quote
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+          >
+            {saving ? "Creating..." : "Create quote"}
           </button>
         </div>
       </form>

@@ -18,7 +18,7 @@ export default async function TimeClockPage() {
 
   const { data: employeeRows, error: employeeError } = await supabase
     .from("employees")
-    .select("id, first_name, last_name, display_name, job_title")
+    .select("id, first_name, last_name, display_name, job_title, is_salary, salary_cleared_dates")
     .eq("is_active", true)
     .order("display_name", { ascending: true });
 

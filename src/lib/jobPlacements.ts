@@ -1,4 +1,8 @@
-import { sampleJobs, type Job } from "@/lib/jobs";
+import { postForm } from "@/lib/client-api";
+import { crewIds, type CrewId } from "@/lib/crews";
+import { updateJobBoardPlacement, type Job } from "@/lib/jobs";
+
+export { crewIds, type CrewId };
 
 export type JobBuckets = {
   queue: string[];
@@ -6,15 +10,7 @@ export type JobBuckets = {
   deleted: string[];
 };
 
-export const crewIds = ["foam", "walls", "attic", "prep"] as const;
-
-export type CrewId = (typeof crewIds)[number];
-
 export type CrewAssignments = Record<CrewId, string[]>;
-
-const bucketKey = "weatherpro-job-buckets";
-const createdKey = "weatherpro-created-jobs";
-const assignmentKey = "weatherpro-crew-assignments";
 
 export const jobBucketsChanged = "weatherpro-jobs-changed";
 
@@ -22,129 +18,43 @@ export function emptyJobBuckets(): JobBuckets {
   return { queue: [], archive: [], deleted: [] };
 }
 
-function stringList(value: unknown) {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-}
-
-export function readJobBuckets(): JobBuckets {
-  if (typeof window === "undefined") return emptyJobBuckets();
-  try {
-    const value = JSON.parse(sessionStorage.getItem(bucketKey) ?? "");
-    return {
-      queue: stringList(value?.queue),
-      archive: stringList(value?.archive),
-      deleted: stringList(value?.deleted),
-    };
-  } catch {
-    return emptyJobBuckets();
-  }
-}
-
-function writeJobBuckets(next: JobBuckets, assignments?: CrewAssignments) {
-  sessionStorage.setItem(bucketKey, JSON.stringify(next));
-  if (assignments) sessionStorage.setItem(assignmentKey, JSON.stringify(assignments));
-  window.dispatchEvent(new Event(jobBucketsChanged));
-}
-
 export function emptyCrewAssignments(): CrewAssignments {
-  return { foam: [], walls: [], attic: [], prep: [] };
+  return Object.fromEntries(crewIds.map((crew) => [crew, []])) as unknown as CrewAssignments;
 }
 
-export function readCrewAssignments(): CrewAssignments {
-  if (typeof window === "undefined") return emptyCrewAssignments();
-  try {
-    const value = JSON.parse(sessionStorage.getItem(assignmentKey) ?? "");
-    const next = emptyCrewAssignments();
-    for (const crew of crewIds) next[crew] = stringList(value?.[crew]);
-    return next;
-  } catch {
-    return emptyCrewAssignments();
-  }
+export function bucketsFromJobs(jobs: Job[]): JobBuckets {
+  return {
+    queue: jobs.filter((job) => job.boardLocation === "queue").sort(bySortOrder).map((job) => job.id),
+    archive: jobs.filter((job) => job.boardLocation === "archive").sort(bySortOrder).map((job) => job.id),
+    deleted: jobs.filter((job) => job.boardLocation === "deleted").sort(bySortOrder).map((job) => job.id),
+  };
 }
 
-function clearedAssignment(id: string, current = readCrewAssignments()) {
+export function assignmentsFromJobs(jobs: Job[]): CrewAssignments {
   const next = emptyCrewAssignments();
-  for (const crew of crewIds) next[crew] = without(current[crew], id);
+  for (const crew of crewIds) {
+    next[crew] = jobs
+      .filter((job) => job.boardLocation === "crew" && job.crewId === crew)
+      .sort(bySortOrder)
+      .map((job) => job.id);
+  }
   return next;
 }
 
-function without(ids: string[], id: string) {
-  return ids.filter((item) => item !== id);
+function bySortOrder(a: Job, b: Job) {
+  return a.sortOrder - b.sortOrder;
 }
 
-export function moveJobToQueue(id: string) {
-  const current = readJobBuckets();
-  writeJobBuckets(
-    {
-      queue: [id, ...without(current.queue, id)],
-      archive: without(current.archive, id),
-      deleted: without(current.deleted, id),
-    },
-    clearedAssignment(id),
-  );
-}
-
-export function moveJobToArchive(id: string) {
-  const current = readJobBuckets();
-  writeJobBuckets(
-    {
-      queue: without(current.queue, id),
-      archive: [id, ...without(current.archive, id)],
-      deleted: without(current.deleted, id),
-    },
-    clearedAssignment(id),
-  );
-}
-
-export function deleteStoredJob(id: string) {
-  const current = readJobBuckets();
-  writeJobBuckets(
-    {
-      queue: without(current.queue, id),
-      archive: without(current.archive, id),
-      deleted: [id, ...without(current.deleted, id)],
-    },
-    clearedAssignment(id),
-  );
-}
-
-export function assignJobToCrew(id: string, crew: CrewId) {
-  const current = readJobBuckets();
-  const assignments = clearedAssignment(id);
-  assignments[crew] = [...assignments[crew], id];
-  writeJobBuckets(
-    {
-      queue: without(current.queue, id),
-      archive: without(current.archive, id),
-      deleted: without(current.deleted, id),
-    },
-    assignments,
-  );
-}
-
-export function readCreatedJobs(): Job[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const value = JSON.parse(sessionStorage.getItem(createdKey) ?? "[]");
-    return Array.isArray(value) ? value.filter(isJob) : [];
-  } catch {
-    return [];
+function notifyJobsChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(jobBucketsChanged));
   }
 }
 
-export function saveCreatedJob(job: Job) {
-  const current = readCreatedJobs().filter((item) => item.id !== job.id);
-  sessionStorage.setItem(createdKey, JSON.stringify([job, ...current]));
-}
-
-export function readAllJobs() {
-  const known = new Set(sampleJobs.map((job) => job.id));
-  return [...readCreatedJobs().filter((job) => !known.has(job.id)), ...sampleJobs];
-}
-
-export function jobsForBucket(jobs: Job[], bucket: "queue" | "archive", buckets = readJobBuckets()) {
-  const ids = new Set(buckets[bucket]);
-  return jobs.filter((job) => ids.has(job.id) && !buckets.deleted.includes(job.id));
+export function jobsForBucket(jobs: Job[], bucket: "queue" | "archive") {
+  return jobs
+    .filter((job) => job.boardLocation === bucket)
+    .sort(bySortOrder);
 }
 
 export function jobsInOrder(jobs: Job[], ids: string[], deleted: string[] = []) {
@@ -156,13 +66,68 @@ export function jobsInOrder(jobs: Job[], ids: string[], deleted: string[] = []) 
   });
 }
 
-export function activeJobs(jobs: Job[], buckets = readJobBuckets(), assignments: CrewAssignments = emptyCrewAssignments()) {
-  const hidden = new Set([...buckets.queue, ...buckets.archive, ...buckets.deleted, ...crewIds.flatMap((crew) => assignments[crew])]);
-  return jobs.filter((job) => !hidden.has(job.id));
+export function activeJobs(jobs: Job[]) {
+  return jobs.filter((job) => job.boardLocation === "available");
 }
 
-function isJob(value: unknown): value is Job {
-  if (!value || typeof value !== "object") return false;
-  const job = value as Partial<Job>;
-  return typeof job.id === "string" && typeof job.number === "string" && typeof job.jobName === "string";
+export async function moveJobToQueue(id: string) {
+  const job = await updateJobBoardPlacement(id, "queue", null);
+  notifyJobsChanged();
+  return job;
+}
+
+export async function moveJobToArchive(id: string) {
+  const job = await updateJobBoardPlacement(id, "archive", null);
+  notifyJobsChanged();
+  return job;
+}
+
+export async function deleteStoredJob(id: string) {
+  const job = await updateJobBoardPlacement(id, "deleted", null);
+  notifyJobsChanged();
+  return job;
+}
+
+export async function assignJobToCrew(id: string, crew: CrewId) {
+  const job = await updateJobBoardPlacement(id, "crew", crew);
+  notifyJobsChanged();
+  return job;
+}
+
+export async function moveJobToAvailable(id: string) {
+  const job = await updateJobBoardPlacement(id, "available", null);
+  notifyJobsChanged();
+  return job;
+}
+
+export type CrewMemberPlacementRow = {
+  id: string;
+  employee_id: string;
+  crew_id: string;
+  sort_order: number | null;
+};
+
+export type MemberPlacements = Record<CrewId, string[]>;
+
+export function emptyMemberPlacements(): MemberPlacements {
+  return Object.fromEntries(crewIds.map((crew) => [crew, []])) as unknown as MemberPlacements;
+}
+
+export function memberPlacementsFromRows(rows: CrewMemberPlacementRow[]): MemberPlacements {
+  const next = emptyMemberPlacements();
+  const sorted = [...rows].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  for (const row of sorted) {
+    if (!crewIds.includes(row.crew_id as CrewId)) continue;
+    next[row.crew_id as CrewId].push(row.employee_id);
+  }
+  return next;
+}
+
+export async function saveCrewMemberPlacement(employeeId: string, crewId: CrewId | null) {
+  const formData = new FormData();
+  formData.set("employeeId", employeeId);
+  if (crewId) formData.set("crewId", crewId);
+  else formData.set("remove", "true");
+  const payload = await postForm("/api/crew-members", formData);
+  return memberPlacementsFromRows((payload.placements as CrewMemberPlacementRow[] | undefined) ?? []);
 }

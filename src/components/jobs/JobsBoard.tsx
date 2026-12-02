@@ -4,10 +4,10 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type Mouse
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Briefcase, Calendar, ChevronDown, ChevronRight, CircleDollarSign, Columns3, FileText, Hammer, Plus, RefreshCw, Search } from "lucide-react";
-import { useCrewAssignments, useJobBuckets } from "@/components/jobs/JobBucketPage";
 import { Modal } from "@/components/ui/Modal";
-import { activeJobs, readAllJobs, saveCreatedJob } from "@/lib/jobPlacements";
+import { activeJobs, bucketsFromJobs } from "@/lib/jobPlacements";
 import {
+  createJobRecord,
   formatJobAmount,
   formatJobDate,
   formatJobUpdated,
@@ -15,7 +15,6 @@ import {
   jobStatusLabel,
   jobUpdatedHours,
   nextJobNumber,
-  sampleJobs,
   type Job,
   type JobDateRangeId,
   type JobStatus,
@@ -60,9 +59,15 @@ type SummaryCard = "total" | "scheduled" | "in_progress" | "completed";
 const inputClassName =
   "w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none ring-brand-600 focus:ring-2";
 
-export function JobsBoard() {
+export function JobsBoard({
+  initialJobs,
+  loadError,
+}: {
+  initialJobs: Job[];
+  loadError?: string;
+}) {
   const router = useRouter();
-  const [jobs, setJobs] = useState<Job[]>(sampleJobs);
+  const [jobs, setJobs] = useState<Job[]>(initialJobs);
   const [query, setQuery] = useState("");
   const [listFilter, setListFilter] = useState<JobStatusFilter>("all");
   const [activeCard, setActiveCard] = useState<SummaryCard | null>(null);
@@ -71,21 +76,20 @@ export function JobsBoard() {
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState(loadError ?? "");
   const dateMenuRef = useRef<HTMLDivElement>(null);
   const columnMenuRef = useRef<HTMLDivElement>(null);
-
-  const buckets = useJobBuckets();
-  const assignments = useCrewAssignments();
 
   useDismiss(dateMenuOpen, dateMenuRef, () => setDateMenuOpen(false));
   useDismiss(columnMenuOpen, columnMenuRef, () => setColumnMenuOpen(false));
 
   useEffect(() => {
-    setJobs(readAllJobs());
-  }, []);
+    setJobs(initialJobs);
+  }, [initialJobs]);
 
-  const listed = useMemo(() => activeJobs(jobs, buckets, assignments), [assignments, buckets, jobs]);
-  const archivedCount = buckets.archive.filter((id) => jobs.some((job) => job.id === id) && !buckets.deleted.includes(id)).length;
+  const buckets = useMemo(() => bucketsFromJobs(jobs), [jobs]);
+  const listed = useMemo(() => activeJobs(jobs), [jobs]);
+  const archivedCount = buckets.archive.length;
 
   const counts = useMemo(() => {
     const scheduled = listed.filter((job) => job.status === "scheduled");
@@ -142,6 +146,12 @@ export function JobsBoard() {
           New Job
         </button>
       </div>
+
+      {error ? (
+        <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <section className="mt-5 grid overflow-hidden rounded-xl bg-[#eef3fb] sm:grid-cols-2 xl:grid-cols-5" aria-label="Job summary">
         <SummaryButton
@@ -390,13 +400,23 @@ export function JobsBoard() {
         open={creating}
         nextNumber={nextJobNumber(jobs)}
         onClose={() => setCreating(false)}
-        onCreate={(job) => {
-          saveCreatedJob(job);
+        onCreate={async (draft) => {
+          const job = await createJobRecord({
+            number: draft.number,
+            jobName: draft.jobName,
+            customer: draft.customer,
+            address: draft.address,
+            amount: draft.amount,
+            scheduledOn: draft.scheduledOn,
+            status: draft.status,
+          });
           setJobs((current) => [job, ...current]);
           setCreating(false);
           setListFilter("all");
           setActiveCard(null);
           setQuery("");
+          setError("");
+          router.push(`/jobs/${job.id}`);
         }}
       />
     </div>
@@ -443,7 +463,7 @@ function NewJobDialog({
   open: boolean;
   nextNumber: string;
   onClose: () => void;
-  onCreate: (job: Job) => void;
+  onCreate: (job: Job) => Promise<void>;
 }) {
   const formId = useId();
   const [jobName, setJobName] = useState("");
@@ -453,6 +473,7 @@ function NewJobDialog({
   const [scheduledOn, setScheduledOn] = useState("");
   const [status, setStatus] = useState<JobStatus>("scheduled");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -463,9 +484,10 @@ function NewJobDialog({
     setScheduledOn("");
     setStatus("scheduled");
     setError("");
+    setSaving(false);
   }, [open]);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsedAmount = Number(amount.replace(/[$,\s]/g, ""));
     if (!jobName.trim() || !customer.trim() || !scheduledOn) {
@@ -476,23 +498,32 @@ function NewJobDialog({
       setError("Enter an amount greater than zero.");
       return;
     }
-    onCreate({
-      id: nextNumber.toLowerCase(),
-      number: nextNumber,
-      jobName: jobName.trim(),
-      customer: customer.trim(),
-      address: address.trim(),
-      amount: Math.round(parsedAmount),
-      scheduledOn,
-      status,
-      updatedHoursAgo: 0,
-      updatedOn: null,
-    });
+    try {
+      setSaving(true);
+      await onCreate({
+        id: "pending",
+        number: nextNumber,
+        jobName: jobName.trim(),
+        customer: customer.trim(),
+        address: address.trim(),
+        amount: Math.round(parsedAmount),
+        scheduledOn,
+        status,
+        boardLocation: "available",
+        crewId: null,
+        sortOrder: 0,
+        updatedHoursAgo: 0,
+        updatedOn: null,
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to create job.");
+      setSaving(false);
+    }
   }
 
   return (
-    <Modal title="New Job" description={`This job will be saved as ${nextNumber} for this session.`} open={open} onClose={onClose}>
-      <form id={formId} className="space-y-3" onSubmit={handleSubmit}>
+    <Modal title="New Job" description={`This job will be saved as ${nextNumber}.`} open={open} onClose={onClose}>
+      <form id={formId} className="space-y-3" onSubmit={(event) => void handleSubmit(event)}>
         {error ? (
           <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
             {error}
@@ -520,8 +551,12 @@ function NewJobDialog({
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">
             Cancel
           </button>
-          <button type="submit" className="rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-900">
-            Create job
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+          >
+            {saving ? "Creating..." : "Create job"}
           </button>
         </div>
       </form>

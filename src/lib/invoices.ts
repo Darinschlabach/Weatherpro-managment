@@ -1,3 +1,6 @@
+import { asNumber, hoursAgoFromTimestamp, mapSchemaMissingError, postForm } from "@/lib/client-api";
+import type { InvoiceStatusDb } from "@/types/database";
+
 export const invoiceStatuses = ["unpaid", "overdue", "paid"] as const;
 
 export type InvoiceStatus = (typeof invoiceStatuses)[number];
@@ -14,6 +17,7 @@ export type Invoice = {
   status: InvoiceStatus;
   updatedHoursAgo: number | null;
   updatedOn: string | null;
+  updatedAt?: string;
 };
 
 export const invoiceStatusFilters = ["all", "unpaid", "overdue", "paid"] as const;
@@ -34,138 +38,52 @@ export type InvoiceDateRangeId = (typeof invoiceDateRanges)[number]["id"];
 
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-export const sampleInvoices: Invoice[] = [
-  {
-    id: "inv-26028",
-    number: "INV-26028",
-    jobName: "Cedar Hall",
-    customer: "Dana Brooks",
-    address: "812 Cedar Hall Dr, Ann Arbor, MI",
-    amount: 12480,
-    balance: 9800,
-    dueOn: "2026-11-18",
-    status: "overdue",
-    updatedHoursAgo: 24 * 7,
+export type InvoiceRow = {
+  id: string;
+  number: string;
+  job_name: string;
+  customer: string;
+  address: string;
+  amount: number | string;
+  balance: number | string;
+  due_on: string;
+  status: InvoiceStatusDb | string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export function mapInvoiceSchemaError(message: string) {
+  return mapSchemaMissingError(
+    message,
+    "The invoices tables are missing. Run supabase/migrations/0008_shared_ops.sql in the Supabase SQL Editor, then refresh.",
+  );
+}
+
+export function isInvoiceStatus(value: string): value is InvoiceStatus {
+  return (invoiceStatuses as readonly string[]).includes(value);
+}
+
+export function invoiceFromRow(row: InvoiceRow): Invoice {
+  const updatedAt = row.updated_at ?? null;
+  return {
+    id: row.id,
+    number: row.number,
+    jobName: row.job_name ?? "",
+    customer: row.customer ?? "",
+    address: row.address ?? "",
+    amount: asNumber(row.amount),
+    balance: asNumber(row.balance),
+    dueOn: row.due_on,
+    status: isInvoiceStatus(row.status) ? row.status : "unpaid",
+    updatedHoursAgo: hoursAgoFromTimestamp(updatedAt),
     updatedOn: null,
-  },
-  {
-    id: "inv-26027",
-    number: "INV-26027",
-    jobName: "Parkview Duplex",
-    customer: "Omar Patel",
-    address: "55 Parkview Ave, Toledo, OH",
-    amount: 8675,
-    balance: 8675,
-    dueOn: "2026-11-13",
-    status: "overdue",
-    updatedHoursAgo: 24 * 14,
-    updatedOn: null,
-  },
-  {
-    id: "inv-26026",
-    number: "INV-26026",
-    jobName: "Westfield Office",
-    customer: "Northline Builders",
-    address: "220 Westfield Blvd, Grand Rapids, MI",
-    amount: 15340,
-    balance: 15340,
-    dueOn: "2026-11-12",
-    status: "overdue",
-    updatedHoursAgo: 24 * 14,
-    updatedOn: null,
-  },
-  {
-    id: "inv-26025",
-    number: "INV-26025",
-    jobName: "Maple Court",
-    customer: "Elena Vasquez",
-    address: "14 Maple Court, Kalamazoo, MI",
-    amount: 6420,
-    balance: 2100,
-    dueOn: "2026-11-11",
-    status: "unpaid",
-    updatedHoursAgo: 24 * 14,
-    updatedOn: null,
-  },
-  {
-    id: "inv-26024",
-    number: "INV-26024",
-    jobName: "Riverbend",
-    customer: "Jordan Hale",
-    address: "78 Riverbend Ln, Lansing, MI",
-    amount: 22150,
-    balance: 11000,
-    dueOn: "2026-11-04",
-    status: "overdue",
-    updatedHoursAgo: 24 * 7,
-    updatedOn: null,
-  },
-  {
-    id: "inv-26022",
-    number: "INV-26022",
-    jobName: "Summit Garage",
-    customer: "Brightpath Homes",
-    address: "401 Summit St, Fort Wayne, IN",
-    amount: 4890,
-    balance: 0,
-    dueOn: "2026-10-30",
-    status: "paid",
-    updatedHoursAgo: 48,
-    updatedOn: null,
-  },
-  {
-    id: "inv-26023",
-    number: "INV-26023",
-    jobName: "Hilltop Condo",
-    customer: "Priya Shah",
-    address: "19 Hilltop Ct, Bloomington, IN",
-    amount: 7350,
-    balance: 7350,
-    dueOn: "2026-10-30",
-    status: "overdue",
-    updatedHoursAgo: 24 * 14,
-    updatedOn: null,
-  },
-  {
-    id: "inv-26021",
-    number: "INV-26021",
-    jobName: "",
-    customer: "Alex Nguyen",
-    address: "6 Orchard Way, Indianapolis, IN",
-    amount: 950,
-    balance: 0,
-    dueOn: "2026-10-21",
-    status: "paid",
-    updatedHoursAgo: null,
-    updatedOn: "2026-09-21",
-  },
-  {
-    id: "inv-26020",
-    number: "INV-26020",
-    jobName: "Redwood Barn",
-    customer: "Fieldstone Design",
-    address: "330 Redwood Rd, Columbus, OH",
-    amount: 18640,
-    balance: 4200,
-    dueOn: "2026-10-14",
-    status: "overdue",
-    updatedHoursAgo: null,
-    updatedOn: "2026-09-14",
-  },
-  {
-    id: "inv-26019",
-    number: "INV-26019",
-    jobName: "Meadow Lane",
-    customer: "Chris Alvarez",
-    address: "27 Meadow Ln, Dayton, OH",
-    amount: 5125,
-    balance: 0,
-    dueOn: "2026-10-10",
-    status: "paid",
-    updatedHoursAgo: 24 * 7,
-    updatedOn: null,
-  },
-];
+    updatedAt: updatedAt ?? undefined,
+  };
+}
+
+export function invoicesFromRows(rows: InvoiceRow[]) {
+  return rows.map(invoiceFromRow);
+}
 
 const currency = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -183,14 +101,14 @@ export function formatInvoiceDueDate(isoDate: string) {
   return `${monthName} ${day}, ${year}`;
 }
 
-export function formatInvoiceUpdated(invoice: Pick<Invoice, "updatedHoursAgo" | "updatedOn">) {
+export function formatInvoiceUpdated(invoice: Pick<Invoice, "updatedHoursAgo" | "updatedOn" | "updatedAt">) {
   if (invoice.updatedOn) {
     const [, month, day] = invoice.updatedOn.split("-").map(Number);
     const monthName = monthNames[(month ?? 1) - 1] ?? "";
     return `${monthName} ${day}`;
   }
 
-  const hoursAgo = invoice.updatedHoursAgo ?? 0;
+  const hoursAgo = invoice.updatedHoursAgo ?? hoursAgoFromTimestamp(invoice.updatedAt);
   if (hoursAgo < 1) return "just now";
   if (hoursAgo < 24) return `${Math.round(hoursAgo)}h ago`;
   const days = Math.round(hoursAgo / 24);
@@ -199,8 +117,12 @@ export function formatInvoiceUpdated(invoice: Pick<Invoice, "updatedHoursAgo" | 
   return `${weeks}w ago`;
 }
 
-export function invoiceUpdatedHours(invoice: Pick<Invoice, "updatedHoursAgo" | "updatedOn">, now = Date.now()) {
+export function invoiceUpdatedHours(
+  invoice: Pick<Invoice, "updatedHoursAgo" | "updatedOn" | "updatedAt">,
+  now = Date.now(),
+) {
   if (invoice.updatedHoursAgo != null) return invoice.updatedHoursAgo;
+  if (invoice.updatedAt) return hoursAgoFromTimestamp(invoice.updatedAt, now);
   if (!invoice.updatedOn) return 0;
   const [year, month, day] = invoice.updatedOn.split("-").map(Number);
   const updatedAt = Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
@@ -231,19 +153,31 @@ export function nextInvoiceNumber(invoices: Invoice[]) {
   return `INV-${max + 1}`;
 }
 
-const hiddenInvoiceKey = "weatherpro-hidden-invoices";
-
-export function hiddenInvoiceIds() {
-  if (typeof window === "undefined") return [];
-  try {
-    const value = JSON.parse(sessionStorage.getItem(hiddenInvoiceKey) ?? "[]");
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
+export async function createInvoiceRecord(input: {
+  number: string;
+  jobName: string;
+  customer: string;
+  address: string;
+  amount: number;
+  balance: number;
+  dueOn: string;
+  status: InvoiceStatus;
+}) {
+  const formData = new FormData();
+  formData.set("number", input.number);
+  formData.set("jobName", input.jobName);
+  formData.set("customer", input.customer);
+  formData.set("address", input.address);
+  formData.set("amount", String(input.amount));
+  formData.set("balance", String(input.balance));
+  formData.set("dueOn", input.dueOn);
+  formData.set("status", input.status);
+  const payload = await postForm("/api/invoices", formData);
+  return invoiceFromRow(payload.invoice as InvoiceRow);
 }
 
-export function hideInvoice(id: string) {
-  const ids = Array.from(new Set([...hiddenInvoiceIds(), id]));
-  sessionStorage.setItem(hiddenInvoiceKey, JSON.stringify(ids));
+export async function deleteInvoiceRecord(invoiceId: string) {
+  const formData = new FormData();
+  formData.set("invoiceId", invoiceId);
+  await postForm("/api/invoices", formData, "DELETE");
 }

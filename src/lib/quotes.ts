@@ -1,3 +1,6 @@
+import { asNumber, hoursAgoFromTimestamp, mapSchemaMissingError, postForm } from "@/lib/client-api";
+import type { QuoteStatusDb } from "@/types/database";
+
 export const quoteStatuses = ["draft", "sent", "approved", "lost"] as const;
 
 export type QuoteStatus = (typeof quoteStatuses)[number];
@@ -11,6 +14,7 @@ export type Quote = {
   amount: number;
   status: QuoteStatus;
   updatedHoursAgo: number;
+  updatedAt?: string;
 };
 
 export const quoteStatusFilters = ["all", "draft", "sent", "approved"] as const;
@@ -27,108 +31,47 @@ export const quoteDateRanges = [
 
 export type QuoteDateRangeId = (typeof quoteDateRanges)[number]["id"];
 
-export const sampleQuotes: Quote[] = [
-  {
-    id: "q-26102",
-    number: "Q-26102",
-    jobName: "Maple Grove Residence",
-    customer: "John Miller",
-    address: "418 Maple Grove Ln, Middlebury, IN",
-    amount: 14850,
-    status: "draft",
-    updatedHoursAgo: 2,
-  },
-  {
-    id: "q-26101",
-    number: "Q-26101",
-    jobName: "Oakwood Apartments",
-    customer: "Oakwood Builders",
-    address: "90 Oakwood Ave, Goshen, IN",
-    amount: 48600,
-    status: "sent",
-    updatedHoursAgo: 24,
-  },
-  {
-    id: "q-26099",
-    number: "Q-26099",
-    jobName: "Thompson Residence",
-    customer: "Mark Thompson",
-    address: "15 Birch St, Shipshewana, IN",
-    amount: 7950,
-    status: "approved",
-    updatedHoursAgo: 48,
-  },
-  {
-    id: "q-26098",
-    number: "Q-26098",
-    jobName: "Lakeside Remodel",
-    customer: "Sarah Peterson",
-    address: "220 Lakeview Dr, Syracuse, IN",
-    amount: 12400,
-    status: "sent",
-    updatedHoursAgo: 72,
-  },
-  {
-    id: "q-26097",
-    number: "Q-26097",
-    jobName: "Pine Creek Development",
-    customer: "Pine Creek Homes",
-    address: "500 Pine Creek Rd, Elkhart, IN",
-    amount: 92300,
-    status: "draft",
-    updatedHoursAgo: 96,
-  },
-  {
-    id: "q-26096",
-    number: "Q-26096",
-    jobName: "Hillside Residence",
-    customer: "David Wilson",
-    address: "88 Hillside Ct, Topeka, IN",
-    amount: 6875,
-    status: "approved",
-    updatedHoursAgo: 120,
-  },
-  {
-    id: "q-26095",
-    number: "Q-26095",
-    jobName: "Johnson Addition",
-    customer: "Brian Johnson",
-    address: "14 County Road 16, Millersburg, IN",
-    amount: 9420,
-    status: "sent",
-    updatedHoursAgo: 144,
-  },
-  {
-    id: "q-26094",
-    number: "Q-26094",
-    jobName: "Cedar Ridge Homes",
-    customer: "Cedar Ridge Builders",
-    address: "310 Cedar Ridge Dr, Nappanee, IN",
-    amount: 38600,
-    status: "draft",
-    updatedHoursAgo: 168,
-  },
-  {
-    id: "q-26093",
-    number: "Q-26093",
-    jobName: "Eastview Residence",
-    customer: "Emily Carter",
-    address: "77 Eastview Blvd, Ligonier, IN",
-    amount: 5275,
-    status: "lost",
-    updatedHoursAgo: 168,
-  },
-  {
-    id: "q-26092",
-    number: "Q-26092",
-    jobName: "Mill Creek Remodel",
-    customer: "Thomas Davis",
-    address: "640 Mill Creek Rd, Howe, IN",
-    amount: 11025,
-    status: "sent",
-    updatedHoursAgo: 168,
-  },
-];
+export type QuoteRow = {
+  id: string;
+  number: string;
+  job_name: string;
+  customer: string;
+  address: string;
+  amount: number | string;
+  status: QuoteStatusDb | string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export function mapQuoteSchemaError(message: string) {
+  return mapSchemaMissingError(
+    message,
+    "The quotes table is missing. Run supabase/migrations/0008_shared_ops.sql in the Supabase SQL Editor, then refresh.",
+  );
+}
+
+export function isQuoteStatus(value: string): value is QuoteStatus {
+  return (quoteStatuses as readonly string[]).includes(value);
+}
+
+export function quoteFromRow(row: QuoteRow): Quote {
+  const updatedAt = row.updated_at ?? null;
+  return {
+    id: row.id,
+    number: row.number,
+    jobName: row.job_name ?? "",
+    customer: row.customer ?? "",
+    address: row.address ?? "",
+    amount: asNumber(row.amount),
+    status: isQuoteStatus(row.status) ? row.status : "draft",
+    updatedHoursAgo: hoursAgoFromTimestamp(updatedAt),
+    updatedAt: updatedAt ?? undefined,
+  };
+}
+
+export function quotesFromRows(rows: QuoteRow[]) {
+  return rows.map(quoteFromRow);
+}
 
 const currency = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -168,4 +111,29 @@ export function nextQuoteNumber(quotes: Quote[]) {
     return Number.isFinite(value) ? Math.max(highest, value) : highest;
   }, 26000);
   return `Q-${max + 1}`;
+}
+
+export async function createQuoteRecord(input: {
+  number: string;
+  jobName: string;
+  customer: string;
+  address: string;
+  amount: number;
+  status: QuoteStatus;
+}) {
+  const formData = new FormData();
+  formData.set("number", input.number);
+  formData.set("jobName", input.jobName);
+  formData.set("customer", input.customer);
+  formData.set("address", input.address);
+  formData.set("amount", String(input.amount));
+  formData.set("status", input.status);
+  const payload = await postForm("/api/quotes", formData);
+  return quoteFromRow(payload.quote as QuoteRow);
+}
+
+export async function deleteQuoteRecord(quoteId: string) {
+  const formData = new FormData();
+  formData.set("quoteId", quoteId);
+  await postForm("/api/quotes", formData, "DELETE");
 }

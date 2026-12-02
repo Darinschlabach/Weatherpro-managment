@@ -1,6 +1,12 @@
+import { asNumber, hoursAgoFromTimestamp, mapSchemaMissingError, postForm } from "@/lib/client-api";
+import { isCrewId, type CrewId } from "@/lib/crews";
+import type { CrewIdDb, JobBoardLocationDb, JobStatusDb } from "@/types/database";
+
 export const jobStatuses = ["scheduled", "in_progress", "completed"] as const;
 
 export type JobStatus = (typeof jobStatuses)[number];
+
+export type JobBoardLocation = "available" | "queue" | "archive" | "deleted" | "crew";
 
 export type Job = {
   id: string;
@@ -11,8 +17,12 @@ export type Job = {
   amount: number;
   scheduledOn: string;
   status: JobStatus;
+  boardLocation: JobBoardLocation;
+  crewId: CrewId | null;
+  sortOrder: number;
   updatedHoursAgo: number | null;
   updatedOn: string | null;
+  updatedAt?: string;
 };
 
 export const jobStatusFilters = ["all", "scheduled", "in_progress", "completed"] as const;
@@ -31,128 +41,61 @@ export type JobDateRangeId = (typeof jobDateRanges)[number]["id"];
 
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-export const sampleJobs: Job[] = [
-  {
-    id: "job-1048",
-    number: "JOB-1048",
-    jobName: "Birch Street Attic",
-    customer: "Lena Ortiz",
-    address: "18 Birch St, Ann Arbor, MI",
-    amount: 6400,
-    scheduledOn: "2026-11-12",
-    status: "scheduled",
-    updatedHoursAgo: 5,
+export type JobRow = {
+  id: string;
+  number: string;
+  job_name: string;
+  customer: string;
+  address: string;
+  amount: number | string;
+  scheduled_on: string;
+  status: JobStatusDb | string;
+  board_location: JobBoardLocationDb | string;
+  crew_id: CrewIdDb | string | null;
+  sort_order: number | null;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export function mapJobSchemaError(message: string) {
+  return mapSchemaMissingError(
+    message,
+    "The jobs tables are missing. Run supabase/migrations/0008_shared_ops.sql in the Supabase SQL Editor, then refresh.",
+  );
+}
+
+export function isJobStatus(value: string): value is JobStatus {
+  return (jobStatuses as readonly string[]).includes(value);
+}
+
+export function isJobBoardLocation(value: string): value is JobBoardLocation {
+  return value === "available" || value === "queue" || value === "archive" || value === "deleted" || value === "crew";
+}
+
+export function jobFromRow(row: JobRow): Job {
+  const updatedAt = row.updated_at ?? null;
+  const crewId = typeof row.crew_id === "string" && isCrewId(row.crew_id) ? row.crew_id : null;
+  return {
+    id: row.id,
+    number: row.number,
+    jobName: row.job_name ?? "",
+    customer: row.customer ?? "",
+    address: row.address ?? "",
+    amount: asNumber(row.amount),
+    scheduledOn: row.scheduled_on,
+    status: isJobStatus(row.status) ? row.status : "scheduled",
+    boardLocation: isJobBoardLocation(row.board_location) ? row.board_location : "available",
+    crewId,
+    sortOrder: row.sort_order ?? 0,
+    updatedHoursAgo: hoursAgoFromTimestamp(updatedAt),
     updatedOn: null,
-  },
-  {
-    id: "job-1047",
-    number: "JOB-1047",
-    jobName: "Harbor Loft",
-    customer: "Miles Chen",
-    address: "90 Harbor Ave, Toledo, OH",
-    amount: 11250,
-    scheduledOn: "2026-11-06",
-    status: "in_progress",
-    updatedHoursAgo: 26,
-    updatedOn: null,
-  },
-  {
-    id: "job-1046",
-    number: "JOB-1046",
-    jobName: "County Barn",
-    customer: "Harper Lane",
-    address: "440 County Road 12, Lansing, MI",
-    amount: 8900,
-    scheduledOn: "2026-10-28",
-    status: "completed",
-    updatedHoursAgo: 48,
-    updatedOn: null,
-  },
-  {
-    id: "job-1045",
-    number: "JOB-1045",
-    jobName: "Elm Apartments",
-    customer: "Rowan Ellis",
-    address: "210 Elm St, Kalamazoo, MI",
-    amount: 18600,
-    scheduledOn: "2026-11-18",
-    status: "scheduled",
-    updatedHoursAgo: 24 * 3,
-    updatedOn: null,
-  },
-  {
-    id: "job-1044",
-    number: "JOB-1044",
-    jobName: "Glasshouse Studio",
-    customer: "Nina Patel",
-    address: "7 Glasshouse Rd, Grand Rapids, MI",
-    amount: 4750,
-    scheduledOn: "2026-11-04",
-    status: "in_progress",
-    updatedHoursAgo: 24 * 4,
-    updatedOn: null,
-  },
-  {
-    id: "job-1043",
-    number: "JOB-1043",
-    jobName: "South Depot",
-    customer: "Atlas Framing",
-    address: "800 Depot St, Fort Wayne, IN",
-    amount: 22100,
-    scheduledOn: "2026-10-22",
-    status: "completed",
-    updatedHoursAgo: 24 * 6,
-    updatedOn: null,
-  },
-  {
-    id: "job-1042",
-    number: "JOB-1042",
-    jobName: "Ridge Cabin",
-    customer: "Theo Marsh",
-    address: "33 Ridge Rd, Bloomington, IN",
-    amount: 9800,
-    scheduledOn: "2026-11-20",
-    status: "scheduled",
-    updatedHoursAgo: 24 * 8,
-    updatedOn: null,
-  },
-  {
-    id: "job-1041",
-    number: "JOB-1041",
-    jobName: "Market Hall",
-    customer: "Quinn Adler",
-    address: "512 Market St, Indianapolis, IN",
-    amount: 15440,
-    scheduledOn: "2026-11-03",
-    status: "in_progress",
-    updatedHoursAgo: 24 * 9,
-    updatedOn: null,
-  },
-  {
-    id: "job-1040",
-    number: "JOB-1040",
-    jobName: "Willow Cottage",
-    customer: "Samira Cole",
-    address: "26 Willow Ln, Dayton, OH",
-    amount: 3600,
-    scheduledOn: "2026-10-16",
-    status: "completed",
-    updatedHoursAgo: null,
-    updatedOn: "2026-10-18",
-  },
-  {
-    id: "job-1039",
-    number: "JOB-1039",
-    jobName: "Brick Works",
-    customer: "Owen Blake",
-    address: "101 Brick Works Dr, Columbus, OH",
-    amount: 13200,
-    scheduledOn: "2026-11-25",
-    status: "scheduled",
-    updatedHoursAgo: 24 * 12,
-    updatedOn: null,
-  },
-];
+    updatedAt: updatedAt ?? undefined,
+  };
+}
+
+export function jobsFromRows(rows: JobRow[]) {
+  return rows.map(jobFromRow);
+}
 
 const currency = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -170,14 +113,14 @@ export function formatJobDate(isoDate: string) {
   return `${monthName} ${day}, ${year}`;
 }
 
-export function formatJobUpdated(job: Pick<Job, "updatedHoursAgo" | "updatedOn">) {
+export function formatJobUpdated(job: Pick<Job, "updatedHoursAgo" | "updatedOn" | "updatedAt">) {
   if (job.updatedOn) {
     const [, month, day] = job.updatedOn.split("-").map(Number);
     const monthName = monthNames[(month ?? 1) - 1] ?? "";
     return `${monthName} ${day}`;
   }
 
-  const hoursAgo = job.updatedHoursAgo ?? 0;
+  const hoursAgo = job.updatedHoursAgo ?? hoursAgoFromTimestamp(job.updatedAt);
   if (hoursAgo < 1) return "just now";
   if (hoursAgo < 24) return `${Math.round(hoursAgo)}h ago`;
   const days = Math.round(hoursAgo / 24);
@@ -186,8 +129,9 @@ export function formatJobUpdated(job: Pick<Job, "updatedHoursAgo" | "updatedOn">
   return `${weeks}w ago`;
 }
 
-export function jobUpdatedHours(job: Pick<Job, "updatedHoursAgo" | "updatedOn">, now = Date.now()) {
+export function jobUpdatedHours(job: Pick<Job, "updatedHoursAgo" | "updatedOn" | "updatedAt">, now = Date.now()) {
   if (job.updatedHoursAgo != null) return job.updatedHoursAgo;
+  if (job.updatedAt) return hoursAgoFromTimestamp(job.updatedAt, now);
   if (!job.updatedOn) return 0;
   const [year, month, day] = job.updatedOn.split("-").map(Number);
   const updatedAt = Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
@@ -211,4 +155,45 @@ export function nextJobNumber(jobs: Job[]) {
     return Number.isFinite(value) ? Math.max(highest, value) : highest;
   }, 1000);
   return `JOB-${max + 1}`;
+}
+
+export async function createJobRecord(input: {
+  number: string;
+  jobName: string;
+  customer: string;
+  address: string;
+  amount: number;
+  scheduledOn: string;
+  status: JobStatus;
+}) {
+  const formData = new FormData();
+  formData.set("number", input.number);
+  formData.set("jobName", input.jobName);
+  formData.set("customer", input.customer);
+  formData.set("address", input.address);
+  formData.set("amount", String(input.amount));
+  formData.set("scheduledOn", input.scheduledOn);
+  formData.set("status", input.status);
+  const payload = await postForm("/api/jobs", formData);
+  return jobFromRow(payload.job as JobRow);
+}
+
+export async function updateJobBoardPlacement(
+  jobId: string,
+  boardLocation: JobBoardLocation,
+  crewId: CrewId | null = null,
+) {
+  const formData = new FormData();
+  formData.set("jobId", jobId);
+  formData.set("boardLocation", boardLocation);
+  if (crewId) formData.set("crewId", crewId);
+  const payload = await postForm("/api/jobs", formData, "PATCH");
+  return jobFromRow(payload.job as JobRow);
+}
+
+export async function deleteJobRecord(jobId: string) {
+  const formData = new FormData();
+  formData.set("jobId", jobId);
+  formData.set("hardDelete", "true");
+  await postForm("/api/jobs", formData, "DELETE");
 }

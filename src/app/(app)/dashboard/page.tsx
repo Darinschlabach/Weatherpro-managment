@@ -1,8 +1,12 @@
 import { DashboardBoard } from "@/components/dashboard/DashboardBoard";
 import { requireUser } from "@/lib/auth";
+import { memberPlacementsFromRows, type CrewMemberPlacementRow } from "@/lib/jobPlacements";
+import { jobsFromRows, mapJobSchemaError, type JobRow } from "@/lib/jobs";
 import { profileDisplayName } from "@/lib/roles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { employeeDisplayName, mapTimeClockSchemaError, type TimeClockEmployeeRow } from "@/lib/time-clock";
+
+export const dynamic = "force-dynamic";
 
 type DashboardPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -14,18 +18,36 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   const error = typeof params.error === "string" ? params.error : "";
   const name = profileDisplayName({ ...profile, email: user.email ?? profile.email });
   const supabase = await createSupabaseServerClient();
-  const { data, error: employeeLoadError } = await supabase
+
+  const { data: employeeData, error: employeeLoadError } = await supabase
     .from("employees")
     .select("id, first_name, last_name, display_name, job_title")
     .eq("is_active", true)
     .order("display_name", { ascending: true });
+
   const employees = employeeLoadError
     ? []
-    : ((data ?? []) as TimeClockEmployeeRow[]).map((employee) => ({
+    : ((employeeData ?? []) as TimeClockEmployeeRow[]).map((employee) => ({
         id: employee.id,
         name: employeeDisplayName(employee),
         jobTitle: (employee.job_title ?? "").trim(),
       }));
+
+  const { data: jobData, error: jobError } = await supabase
+    .from("jobs")
+    .select(
+      "id, number, job_name, customer, address, amount, scheduled_on, status, board_location, crew_id, sort_order, created_at, updated_at",
+    )
+    .order("sort_order", { ascending: true });
+
+  const { data: placementData, error: placementError } = await supabase
+    .from("crew_member_placements")
+    .select("id, employee_id, crew_id, sort_order")
+    .order("sort_order", { ascending: true });
+
+  const loadError =
+    (jobError ? mapJobSchemaError(jobError.message) : "") ||
+    (placementError ? mapJobSchemaError(placementError.message) : "");
 
   return (
     <div>
@@ -38,6 +60,10 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         name={name}
         employees={employees}
         employeeError={employeeLoadError ? mapTimeClockSchemaError(employeeLoadError.message) : ""}
+        initialJobs={jobsFromRows((jobData ?? []) as JobRow[])}
+        initialMemberIds={memberPlacementsFromRows((placementData ?? []) as CrewMemberPlacementRow[])}
+        loadError={loadError}
+        openQueue={typeof params.queue === "string" && params.queue === "open"}
       />
     </div>
   );

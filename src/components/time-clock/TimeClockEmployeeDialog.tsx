@@ -22,6 +22,7 @@ type TimeClockEmployeeDialogProps = {
   onClose: () => void;
   onClock: (action: "in" | "out") => void;
   onTimesSaved: () => void;
+  onPayTypeSaved: (isSalary: boolean) => void;
   onDeleted: () => void;
 };
 
@@ -34,32 +35,37 @@ export function TimeClockEmployeeDialog({
   onClose,
   onClock,
   onTimesSaved,
+  onPayTypeSaved,
   onDeleted,
 }: TimeClockEmployeeDialogProps) {
-  const weekRows = buildWeekRows(employee.entries);
-  const weekSummary = weekTotals(weekRows);
+  const weekOptions = { isSalary: employee.isSalary, clearedDateKeys: employee.salaryClearedDates };
+  const weekRows = buildWeekRows(employee.entries, new Date(), new Date(), weekOptions);
   const historyWeeks = listHistoryWeeks();
-  const since = formatClockTime(employee.since);
-  const lastOut = formatClockTime(employee.lastOut);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [weekPickerOpen, setWeekPickerOpen] = useState(false);
   const [historyWeekKey, setHistoryWeekKey] = useState(() => weekStartKey(new Date()));
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [payTypeOpen, setPayTypeOpen] = useState(false);
+  const [payTypeSalary, setPayTypeSalary] = useState(employee.isSalary);
   const [editing, setEditing] = useState<WeekDayRow | null>(null);
   const [clockInTime, setClockInTime] = useState("");
   const [clockOutTime, setClockOutTime] = useState("");
   const [editError, setEditError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingPayType, setSavingPayType] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const selectedHistoryWeek = historyWeeks.find((week) => week.key === historyWeekKey) ?? historyWeeks[0] ?? null;
   const historyRows = selectedHistoryWeek
-    ? buildWeekRows(employee.entries, new Date(), selectedHistoryWeek.start)
+    ? buildWeekRows(employee.entries, new Date(), selectedHistoryWeek.start, weekOptions)
     : [];
-  const historySummary = weekTotals(historyRows);
   const visibleRows = historyOpen ? historyRows : weekRows;
-  const visibleSummary = historyOpen ? historySummary : weekSummary;
+  const visibleSummary = weekTotals(visibleRows);
+  const todayRow = weekRows.find((row) => row.isToday);
+  const dayAlreadyComplete = Boolean(todayRow?.clockIn && todayRow?.clockOut);
+  const clockButtonsDisabled = employee.isSalary || dayAlreadyComplete;
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -67,6 +73,11 @@ export function TimeClockEmployeeDialog({
       if (editing) {
         event.stopPropagation();
         setEditing(null);
+        return;
+      }
+      if (payTypeOpen) {
+        event.stopPropagation();
+        setPayTypeOpen(false);
         return;
       }
       if (confirmDelete) {
@@ -93,7 +104,7 @@ export function TimeClockEmployeeDialog({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmDelete, editing, historyOpen, menuOpen, onClose, weekPickerOpen]);
+  }, [confirmDelete, editing, historyOpen, menuOpen, onClose, payTypeOpen, weekPickerOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -132,6 +143,7 @@ export function TimeClockEmployeeDialog({
       const formData = new FormData();
       formData.set("employeeId", employee.id);
       if (editing.entryId) formData.set("entryId", editing.entryId);
+      formData.set("dateKey", editing.dateKey);
       formData.set("clockedInAt", clockedInAt);
       formData.set("clockedOutAt", clockedOutAt || "");
       const response = await fetch("/api/time-clock/entries", { method: "POST", body: formData });
@@ -146,6 +158,32 @@ export function TimeClockEmployeeDialog({
       setEditError("Could not save those times.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function resetTimes() {
+    if (!editing) return;
+    setResetting(true);
+    setEditError("");
+    try {
+      const formData = new FormData();
+      formData.set("employeeId", employee.id);
+      formData.set("dateKey", editing.dateKey);
+      if (editing.entryId) formData.set("entryId", editing.entryId);
+      const response = await fetch("/api/time-clock/entries", { method: "DELETE", body: formData });
+      const payload = (await response.json()) as { ok?: boolean; error?: string };
+      if (!response.ok || !payload.ok) {
+        setEditError(payload.error || "Could not reset those times.");
+        return;
+      }
+      setClockInTime("");
+      setClockOutTime("");
+      setEditing(null);
+      onTimesSaved();
+    } catch {
+      setEditError("Could not reset those times.");
+    } finally {
+      setResetting(false);
     }
   }
 
@@ -171,6 +209,30 @@ export function TimeClockEmployeeDialog({
     }
   }
 
+  async function savePayType() {
+    setSavingPayType(true);
+    setEditError("");
+    try {
+      const formData = new FormData();
+      formData.set("employeeId", employee.id);
+      formData.set("isSalary", payTypeSalary ? "true" : "false");
+      const response = await fetch("/api/time-clock/employees", { method: "PATCH", body: formData });
+      const payload = (await response.json()) as { ok?: boolean; error?: string; isSalary?: boolean };
+      if (!response.ok || !payload.ok) {
+        setEditError(payload.error || "Could not save pay type.");
+        setPayTypeOpen(false);
+        return;
+      }
+      setPayTypeOpen(false);
+      onPayTypeSaved(typeof payload.isSalary === "boolean" ? payload.isSalary : payTypeSalary);
+    } catch {
+      setEditError("Could not save pay type.");
+      setPayTypeOpen(false);
+    } finally {
+      setSavingPayType(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={onClose}>
       <div
@@ -180,7 +242,7 @@ export function TimeClockEmployeeDialog({
         className="max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-visible rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <span className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-brand-50 text-base font-semibold text-brand-800">
               {contactInitials(employee.displayName)}
@@ -222,6 +284,18 @@ export function TimeClockEmployeeDialog({
                       <button
                         type="button"
                         role="menuitem"
+                        className="block w-full px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setPayTypeSalary(employee.isSalary);
+                          setPayTypeOpen(true);
+                        }}
+                      >
+                        Pay Type
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
                         className="block w-full px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50"
                         onClick={() => {
                           setMenuOpen(false);
@@ -241,7 +315,7 @@ export function TimeClockEmployeeDialog({
               </p>
             </div>
           </div>
-          <div className="flex items-start gap-3">
+          <div className="flex shrink-0 items-center gap-3">
             <div
               className={`hidden rounded-full px-3 py-1.5 text-right sm:block ${
                 employee.clockedIn ? "bg-emerald-50" : "bg-slate-100"
@@ -250,9 +324,6 @@ export function TimeClockEmployeeDialog({
               <p className={`flex items-center justify-end gap-1.5 text-sm font-semibold ${employee.clockedIn ? "text-emerald-700" : "text-slate-500"}`}>
                 <span className={`h-2 w-2 rounded-full ${employee.clockedIn ? "bg-emerald-500" : "bg-slate-400"}`} aria-hidden="true" />
                 {employee.clockedIn ? "Currently Clocked In" : "Currently Clocked Out"}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-400">
-                {employee.clockedIn ? (since ? `Since ${since}` : "Since just now") : lastOut ? `Last Out: ${lastOut}` : "Not clocked in yet"}
               </p>
             </div>
             <button
@@ -276,7 +347,7 @@ export function TimeClockEmployeeDialog({
           <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
-              disabled={pending || employee.clockedIn}
+              disabled={pending || employee.clockedIn || clockButtonsDisabled}
               onClick={() => onClock("in")}
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-4 text-base font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:bg-slate-100"
             >
@@ -285,7 +356,7 @@ export function TimeClockEmployeeDialog({
             </button>
             <button
               type="button"
-              disabled={pending || !employee.clockedIn}
+              disabled={pending || !employee.clockedIn || clockButtonsDisabled}
               onClick={() => onClock("out")}
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-4 text-base font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:bg-slate-100"
             >
@@ -317,9 +388,7 @@ export function TimeClockEmployeeDialog({
                 </span>
                 <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
               </button>
-            ) : (
-              <p className="text-sm font-semibold text-slate-500">Total: {formatDuration(weekSummary.totalMs)}</p>
-            )}
+            ) : null}
           </div>
 
           <div className="max-h-[min(24rem,50dvh)] overflow-y-auto rounded-xl border border-slate-200">
@@ -371,20 +440,12 @@ export function TimeClockEmployeeDialog({
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Regular Hours</p>
-              <p className="mt-1 text-lg font-semibold text-slate-800">{formatDuration(visibleSummary.regularMs)}</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Overtime</p>
-              <p className="mt-1 text-lg font-semibold text-slate-800">{formatDuration(visibleSummary.overtimeMs)}</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Total</p>
-              <p className="mt-1 text-lg font-semibold text-slate-800">{formatDuration(visibleSummary.totalMs)}</p>
-            </div>
+        <div className="mt-4 flex justify-end">
+          <div className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 sm:w-auto sm:min-w-[10rem]">
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Total</p>
+            <p className="mt-1 text-lg font-semibold text-slate-800">{formatDuration(visibleSummary.totalMs)}</p>
           </div>
+        </div>
 
         <div className="mt-5 flex justify-end gap-2">
           {historyOpen ? (
@@ -461,22 +522,32 @@ export function TimeClockEmployeeDialog({
                 />
               </div>
             </div>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-md border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                disabled={saving || resetting}
+                onClick={() => void resetTimes()}
+                className="rounded-md border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-70"
               >
-                Cancel
+                {resetting ? "Resetting..." : "Reset"}
               </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void saveTimes()}
-                className="rounded-md bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-70"
-              >
-                {saving ? "Saving..." : "Save times"}
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditing(null)}
+                  className="rounded-md border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || resetting}
+                  onClick={() => void saveTimes()}
+                  className="rounded-md bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-70"
+                >
+                  {saving ? "Saving..." : "Save times"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -578,6 +649,68 @@ export function TimeClockEmployeeDialog({
                 className="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-70"
               >
                 {deleting ? "Deleting..." : "Yes"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {payTypeOpen ? (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={(event) => {
+            event.stopPropagation();
+            setPayTypeOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pay-type-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="pay-type-title" className="text-lg font-semibold text-slate-800">
+              Pay Type
+            </h3>
+            <p className="mt-1 text-sm text-slate-500">Choose how this employee is paid.</p>
+            <div className="mt-4 space-y-3">
+              <label htmlFor="pay-type-salary" className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                <input
+                  id="pay-type-salary"
+                  type="checkbox"
+                  checked={payTypeSalary}
+                  onChange={() => setPayTypeSalary(true)}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                />
+                Salary
+              </label>
+              <label htmlFor="pay-type-hourly" className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                <input
+                  id="pay-type-hourly"
+                  type="checkbox"
+                  checked={!payTypeSalary}
+                  onChange={() => setPayTypeSalary(false)}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                />
+                Hourly
+              </label>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPayTypeOpen(false)}
+                className="rounded-md border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingPayType}
+                onClick={() => void savePayType()}
+                className="rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-70"
+              >
+                {savingPayType ? "Saving..." : "Save"}
               </button>
             </div>
           </div>

@@ -22,10 +22,9 @@ import {
   formatInvoiceUpdated,
   invoiceDateRanges,
   invoiceStatusLabel,
-  hiddenInvoiceIds,
+  createInvoiceRecord,
   invoiceUpdatedHours,
   nextInvoiceNumber,
-  sampleInvoices,
   type Invoice,
   type InvoiceDateRangeId,
   type InvoiceListFilter,
@@ -74,10 +73,15 @@ type SummaryCard = "total" | "outstanding" | "overdue" | "overdueAmount";
 const inputClassName =
   "w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none ring-brand-600 focus:ring-2";
 
-export function InvoicesBoard() {
+export function InvoicesBoard({
+  initialInvoices,
+  loadError,
+}: {
+  initialInvoices: Invoice[];
+  loadError?: string;
+}) {
   const router = useRouter();
-  const [invoices, setInvoices] = useState<Invoice[]>(sampleInvoices);
-  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>(initialInvoices);
   const [query, setQuery] = useState("");
   const [listFilter, setListFilter] = useState<InvoiceListFilter>("all");
   const [activeCard, setActiveCard] = useState<SummaryCard | null>(null);
@@ -86,6 +90,7 @@ export function InvoicesBoard() {
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState(loadError ?? "");
   const dateMenuRef = useRef<HTMLDivElement>(null);
   const columnMenuRef = useRef<HTMLDivElement>(null);
 
@@ -93,13 +98,10 @@ export function InvoicesBoard() {
   useDismiss(columnMenuOpen, columnMenuRef, () => setColumnMenuOpen(false));
 
   useEffect(() => {
-    setHiddenIds(hiddenInvoiceIds());
-  }, []);
+    setInvoices(initialInvoices);
+  }, [initialInvoices]);
 
-  const listed = useMemo(
-    () => invoices.filter((invoice) => !hiddenIds.includes(invoice.id)),
-    [hiddenIds, invoices],
-  );
+  const listed = invoices;
 
   const counts = useMemo(() => {
     const unpaid = listed.filter((invoice) => invoice.status === "unpaid");
@@ -159,6 +161,12 @@ export function InvoicesBoard() {
           New Invoice
         </button>
       </div>
+
+      {error ? (
+        <p className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <section className="mt-5 grid overflow-hidden rounded-xl bg-[#eef3fb] sm:grid-cols-2 xl:grid-cols-4" aria-label="Invoice summary">
         <SummaryButton
@@ -414,12 +422,24 @@ export function InvoicesBoard() {
         open={creating}
         nextNumber={nextInvoiceNumber(invoices)}
         onClose={() => setCreating(false)}
-        onCreate={(invoice) => {
+        onCreate={async (draft) => {
+          const invoice = await createInvoiceRecord({
+            number: draft.number,
+            jobName: draft.jobName,
+            customer: draft.customer,
+            address: draft.address,
+            amount: draft.amount,
+            balance: draft.balance,
+            dueOn: draft.dueOn,
+            status: draft.status,
+          });
           setInvoices((current) => [invoice, ...current]);
           setCreating(false);
           setListFilter("all");
           setActiveCard(null);
           setQuery("");
+          setError("");
+          router.push(`/invoices/${invoice.id}`);
         }}
       />
     </div>
@@ -476,7 +496,7 @@ function NewInvoiceDialog({
   open: boolean;
   nextNumber: string;
   onClose: () => void;
-  onCreate: (invoice: Invoice) => void;
+  onCreate: (invoice: Invoice) => Promise<void>;
 }) {
   const formId = useId();
   const [jobName, setJobName] = useState("");
@@ -487,6 +507,7 @@ function NewInvoiceDialog({
   const [dueOn, setDueOn] = useState("");
   const [status, setStatus] = useState<InvoiceStatus>("unpaid");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -498,9 +519,10 @@ function NewInvoiceDialog({
     setDueOn("");
     setStatus("unpaid");
     setError("");
+    setSaving(false);
   }, [open]);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsedAmount = Number(amount.replace(/[$,\s]/g, ""));
     const parsedBalance = balance.trim() ? Number(balance.replace(/[$,\s]/g, "")) : status === "paid" ? 0 : parsedAmount;
@@ -516,24 +538,30 @@ function NewInvoiceDialog({
       setError("Enter a balance of zero or more.");
       return;
     }
-    onCreate({
-      id: nextNumber.toLowerCase(),
-      number: nextNumber,
-      jobName: jobName.trim(),
-      customer: customer.trim(),
-      address: address.trim(),
-      amount: Math.round(parsedAmount),
-      balance: Math.round(parsedBalance),
-      dueOn,
-      status,
-      updatedHoursAgo: 0,
-      updatedOn: null,
-    });
+    try {
+      setSaving(true);
+      await onCreate({
+        id: "pending",
+        number: nextNumber,
+        jobName: jobName.trim(),
+        customer: customer.trim(),
+        address: address.trim(),
+        amount: Math.round(parsedAmount),
+        balance: Math.round(parsedBalance),
+        dueOn,
+        status,
+        updatedHoursAgo: 0,
+        updatedOn: null,
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to create invoice.");
+      setSaving(false);
+    }
   }
 
   return (
-    <Modal title="New Invoice" description={`This invoice will be saved as ${nextNumber} for this session.`} open={open} onClose={onClose}>
-      <form id={formId} className="space-y-3" onSubmit={handleSubmit}>
+    <Modal title="New Invoice" description={`This invoice will be saved as ${nextNumber}.`} open={open} onClose={onClose}>
+      <form id={formId} className="space-y-3" onSubmit={(event) => void handleSubmit(event)}>
         {error ? (
           <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
             {error}
@@ -562,8 +590,12 @@ function NewInvoiceDialog({
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">
             Cancel
           </button>
-          <button type="submit" className="rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-900">
-            Create invoice
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+          >
+            {saving ? "Creating..." : "Create invoice"}
           </button>
         </div>
       </form>

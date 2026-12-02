@@ -4,7 +4,9 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 export function sameOrigin(request: Request) {
   const requestUrl = new URL(request.url);
   const origin = request.headers.get("origin");
-  return Boolean(origin && origin === requestUrl.origin);
+  // Same-origin GET fetches often omit Origin; allow those and reject cross-origin Origins.
+  if (!origin) return true;
+  return origin === requestUrl.origin;
 }
 
 export function getFormString(form: Record<string, unknown>, key: string) {

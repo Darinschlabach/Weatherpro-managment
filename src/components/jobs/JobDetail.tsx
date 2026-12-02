@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, MoreHorizontal, Pencil } from "lucide-react";
-import { deleteStoredJob, moveJobToArchive, moveJobToQueue, readAllJobs } from "@/lib/jobPlacements";
-import { formatJobAmount, formatJobDate, jobStatusLabel, type JobStatus } from "@/lib/jobs";
+import { deleteStoredJob, moveJobToArchive, moveJobToQueue } from "@/lib/jobPlacements";
+import { formatJobAmount, formatJobDate, jobStatusLabel, type Job, type JobStatus } from "@/lib/jobs";
 
 const tabs = ["Overview", "Financials"] as const;
 type JobTab = (typeof tabs)[number];
@@ -40,15 +40,15 @@ const progressByStatus: Record<JobStatus, { overall: number; stages: Array<{ lab
   },
 };
 
-export function JobDetail({ jobId }: { jobId: string }) {
+export function JobDetail({ job }: { job: Job }) {
   const router = useRouter();
+  const jobId = job.id;
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const job = useMemo(() => readAllJobs().find((item) => item.id === jobId) ?? null, [jobId]);
-  const defaultName = job?.jobName ?? "Job";
-  const customer = job?.customer ?? "—";
-  const amount = job?.amount ?? 0;
-  const status = job?.status ?? "scheduled";
+  const defaultName = job.jobName || "Job";
+  const customer = job.customer || "—";
+  const amount = job.amount;
+  const status = job.status;
   const progress = progressByStatus[status];
 
   const [tab, setTab] = useState<JobTab>("Overview");
@@ -73,22 +73,22 @@ export function JobDetail({ jobId }: { jobId: string }) {
     return () => document.removeEventListener("mousedown", close);
   }, [menuOpen]);
 
-  function moveToQueue() {
-    moveJobToQueue(jobId);
+  async function moveToQueue() {
+    await moveJobToQueue(jobId);
     setMenuOpen(false);
     router.push("/dashboard?queue=open");
   }
 
-  function moveToArchive() {
-    moveJobToArchive(jobId);
+  async function moveToArchive() {
+    await moveJobToArchive(jobId);
     setMenuOpen(false);
     router.push("/jobs/archive");
   }
 
-  function deleteJob() {
+  async function deleteJob() {
     const confirmed = window.confirm(`Delete ${name}?`);
     if (!confirmed) return;
-    deleteStoredJob(jobId);
+    await deleteStoredJob(jobId);
     setMenuOpen(false);
     router.push("/jobs");
   }

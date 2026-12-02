@@ -1,16 +1,23 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Download, Mail, MapPin, Phone, Trash2 } from "lucide-react";
-import { downloadBlankPdf } from "@/lib/blankPdf";
+import { InvoiceBillingTab } from "@/components/invoices/InvoiceBillingTab";
+import { InvoiceCreditsTab } from "@/components/invoices/InvoiceCreditsTab";
+import { InvoicePaymentsTab } from "@/components/invoices/InvoicePaymentsTab";
+import { Modal } from "@/components/ui/Modal";
+import { billingSubtotal, fetchInvoiceBillingItems } from "@/lib/invoiceBilling";
+import { creditsTotal, fetchInvoiceCredits } from "@/lib/invoiceCredits";
+import { downloadInvoicePdf } from "@/lib/invoicePdf";
+import { paymentsTotal, fetchInvoicePayments } from "@/lib/invoicePayments";
 import {
+  deleteInvoiceRecord,
   displayJobName,
   formatInvoiceDueDate,
   formatInvoiceUpdated,
-  hideInvoice,
-  sampleInvoices,
+  type Invoice,
 } from "@/lib/invoices";
 
 const tabs = ["Overview", "Billing", "Payments", "Credits"] as const;
@@ -50,33 +57,74 @@ function displayMoney(value: number, cents: boolean) {
   return lineMoney.format(value);
 }
 
-export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
+export function InvoiceDetail({ invoice }: { invoice: Invoice }) {
   const router = useRouter();
-  const invoice = useMemo(
-    () => sampleInvoices.find((item) => item.id === invoiceId) ?? null,
-    [invoiceId],
-  );
+  const invoiceId = invoice.id;
   const [tab, setTab] = useState<InvoiceTab>("Overview");
   const [taxOn, setTaxOn] = useState(true);
+  const [pendingTaxOn, setPendingTaxOn] = useState<boolean | null>(null);
   const [standardPreview, setStandardPreview] = useState(true);
   const [advancePreview, setAdvancePreview] = useState(false);
+  const [billingTotals, setBillingTotals] = useState<{ subtotal: number; tax: number; total: number } | null>(null);
+  const [recordedApplied, setRecordedApplied] = useState(0);
 
-  const number = invoice?.number ?? invoiceId.replace(/^inv-/i, "INV-").toUpperCase();
-  const customer = invoice?.customer ?? "Invoice";
-  const listTotal = invoice?.amount ?? 0;
-  const subtotal = roundMoney(listTotal / (1 + TAX_RATE));
-  const includedTax = roundMoney(listTotal - subtotal);
+  const number = invoice.number;
+  const customer = invoice.customer || "Invoice";
   const discount = 0;
-  const tax = taxOn ? includedTax : 0;
-  const total = taxOn ? listTotal : subtotal;
-  const payments = invoice ? roundMoney(Math.max(0, invoice.amount - invoice.balance)) : 0;
+  const subtotal = billingTotals?.subtotal ?? 0;
+  const tax = billingTotals?.tax ?? 0;
+  const total = billingTotals?.total ?? 0;
+  const payments = recordedApplied;
   const balanceDue = roundMoney(Math.max(0, total - payments));
-  const createdOn = invoice ? shiftIsoDate(invoice.dueOn, -30) : null;
+  const createdOn = shiftIsoDate(invoice.dueOn, -30);
+  const invoiceDate = createdOn;
+  const dueDate = invoice.dueOn;
+  const jobName = invoice.jobName;
+  const address = invoice.address;
 
-  function deleteInvoice() {
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const [items, paymentRows, creditRows] = await Promise.all([
+          fetchInvoiceBillingItems(invoiceId),
+          fetchInvoicePayments(invoiceId),
+          fetchInvoiceCredits(invoiceId),
+        ]);
+        if (cancelled) return;
+        const nextSubtotal = billingSubtotal(items);
+        const nextTax = taxOn ? roundMoney(nextSubtotal * TAX_RATE) : 0;
+        setBillingTotals({
+          subtotal: nextSubtotal,
+          tax: nextTax,
+          total: roundMoney(nextSubtotal + nextTax),
+        });
+        setRecordedApplied(roundMoney(paymentsTotal(paymentRows) + creditsTotal(creditRows)));
+      } catch {
+        if (!cancelled) {
+          setBillingTotals({ subtotal: 0, tax: 0, total: 0 });
+          setRecordedApplied(0);
+        }
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceId, taxOn, tab]);
+
+  const handleBillingTotalsChange = useCallback((totals: { subtotal: number; tax: number; total: number; itemCount: number }) => {
+    setBillingTotals({ subtotal: totals.subtotal, tax: totals.tax, total: totals.total });
+  }, []);
+
+  const handlePaymentsChange = useCallback((totalApplied: number) => {
+    setRecordedApplied(totalApplied);
+  }, []);
+
+  async function deleteInvoice() {
     const confirmed = window.confirm(`Delete invoice ${number}?`);
     if (!confirmed) return;
-    hideInvoice(invoiceId);
+    await deleteInvoiceRecord(invoiceId);
     router.push("/invoices");
   }
 
@@ -94,7 +142,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         </div>
         <button
           type="button"
-          onClick={deleteInvoice}
+          onClick={() => void deleteInvoice()}
           className="inline-flex h-9 items-center gap-2 rounded-lg border border-rose-200 bg-white px-3 text-sm font-medium text-rose-600 hover:bg-rose-50"
         >
           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -154,27 +202,31 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
           </section>
 
           <div className="mt-3 grid min-h-0 flex-1 items-stretch gap-3 xl:grid-cols-2">
-            <div className="flex min-h-0 flex-col gap-2">
-              <section className="rounded-xl border border-slate-200">
+            <div className="flex min-h-0 flex-col">
+              <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 px-0 py-1">
                 <MoneyRow label="Subtotal" value={lineMoney.format(subtotal)} />
                 <MoneyRow label="Discount" value={lineMoney.format(discount)} />
-                <div className="flex items-center justify-between gap-4 border-t border-slate-100 px-4 py-2 text-sm">
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
                   <label className="inline-flex items-center gap-2 text-slate-700">
                     <input
                       type="checkbox"
                       checked={taxOn}
-                      onChange={(event) => setTaxOn(event.target.checked)}
+                      onChange={(event) => setPendingTaxOn(event.target.checked)}
                       className="h-4 w-4 accent-slate-900"
                     />
                     Tax
                   </label>
                   <span className="text-slate-700">{lineMoney.format(tax)}</span>
                 </div>
-                <MoneyRow label="Total" value={lineMoney.format(total)} strong />
-                <MoneyRow label="Payments/Credits Applied" value={lineMoney.format(payments)} />
-                <div className="flex items-center justify-between gap-4 border-t border-slate-200 px-4 py-2 text-sm font-semibold">
-                  <span className="text-rose-700">Balance Due</span>
-                  <span className="text-rose-700">{lineMoney.format(balanceDue)}</span>
+                <div className="border-t border-slate-200 pt-1">
+                  <MoneyRow label="Total" value={lineMoney.format(total)} strong />
+                  <MoneyRow label="Payments/Credits Applied" value={lineMoney.format(payments)} />
+                </div>
+                <div className="mt-auto border-t border-slate-200 pt-1">
+                  <div className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm font-semibold">
+                    <span className="text-rose-700">Balance Due</span>
+                    <span className="text-rose-700">{lineMoney.format(balanceDue)}</span>
+                  </div>
                 </div>
               </section>
             </div>
@@ -221,7 +273,31 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
 
               <button
                 type="button"
-                onClick={() => downloadBlankPdf(number)}
+                onClick={() => {
+                  void (async () => {
+                    const [items, paymentRows, creditRows] = await Promise.all([
+                      fetchInvoiceBillingItems(invoiceId),
+                      fetchInvoicePayments(invoiceId),
+                      fetchInvoiceCredits(invoiceId),
+                    ]);
+                    await downloadInvoicePdf({
+                      invoiceNumber: number,
+                      invoiceDate,
+                      dueDate,
+                      customer,
+                      projectName: displayJobName(jobName),
+                      projectLocation: address || "",
+                      lineItems: items,
+                      payments: paymentRows,
+                      credits: creditRows,
+                      subtotal,
+                      tax,
+                      total,
+                      paymentsApplied: payments,
+                      balanceDue,
+                    });
+                  })();
+                }}
                 className="mt-2 inline-flex h-9 w-full shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
@@ -230,11 +306,80 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             </section>
           </div>
         </div>
+      ) : tab === "Billing" ? (
+        <InvoiceBillingTab
+          invoiceId={invoiceId}
+          paymentsApplied={payments}
+          taxOn={taxOn}
+          onTaxOnChange={setTaxOn}
+          onTotalsChange={handleBillingTotalsChange}
+        />
+      ) : tab === "Payments" ? (
+        <InvoicePaymentsTab
+          invoiceId={invoiceId}
+          invoiceNumber={number}
+          customer={customer}
+          address={address}
+          jobName={jobName}
+          invoiceDate={invoiceDate}
+          dueDate={dueDate}
+          taxOn={taxOn}
+          onTaxOnChange={setTaxOn}
+          fallbackPaymentsApplied={0}
+          onPaymentsChange={handlePaymentsChange}
+        />
+      ) : tab === "Credits" ? (
+        <InvoiceCreditsTab
+          invoiceId={invoiceId}
+          invoiceNumber={number}
+          customer={customer}
+          address={address}
+          jobName={jobName}
+          invoiceDate={invoiceDate}
+          dueDate={dueDate}
+          taxOn={taxOn}
+          onTaxOnChange={setTaxOn}
+          fallbackPaymentsApplied={0}
+        />
       ) : (
         <section className="mt-5 rounded-xl border border-dashed border-slate-200 px-5 py-16 text-center text-sm text-slate-500">
           {tab} will go here.
         </section>
       )}
+
+      <Modal
+        title={pendingTaxOn ? "Turn tax on?" : "Turn tax off?"}
+        description={
+          pendingTaxOn === null
+            ? undefined
+            : pendingTaxOn
+              ? "Are you sure you want to add tax to this invoice?"
+              : "Are you sure you want to remove tax from this invoice?"
+        }
+        open={pendingTaxOn !== null}
+        onClose={() => setPendingTaxOn(null)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setPendingTaxOn(null)}
+            className="rounded-md border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (pendingTaxOn === null) return;
+              setTaxOn(pendingTaxOn);
+              setPendingTaxOn(null);
+            }}
+            className="rounded-md bg-brand-800 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-900"
+          >
+            Confirm
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -269,7 +414,7 @@ function DateLine({ label, value }: { label: string; value: string }) {
 function MoneyRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
     <div
-      className={`flex items-center justify-between gap-4 border-t border-slate-100 px-4 py-2 text-sm first:border-t-0 ${
+      className={`flex items-center justify-between gap-4 px-4 py-2.5 text-sm ${
         strong ? "font-semibold text-slate-900" : "text-slate-700"
       }`}
     >

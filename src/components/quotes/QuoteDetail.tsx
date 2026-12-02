@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronLeft, Download, Mail, MapPin, MoreHorizontal, Pencil, Phone } from "lucide-react";
 import { downloadBlankPdf } from "@/lib/blankPdf";
-import { quoteStatusLabel, sampleQuotes, type QuoteStatus } from "@/lib/quotes";
+import { quoteStatusLabel, type Quote, type QuoteStatus } from "@/lib/quotes";
 
 const tabs = ["Overview", "Rooms", "Services", "Files"] as const;
 type QuoteTab = (typeof tabs)[number];
@@ -52,13 +52,13 @@ function displayMoney(value: number) {
   return lineMoney.format(value);
 }
 
-export function QuoteDetail({ quoteId }: { quoteId: string }) {
-  const quote = useMemo(() => sampleQuotes.find((item) => item.id === quoteId) ?? null, [quoteId]);
-  const number = quote?.number ?? quoteId.replace(/^q-/i, "Q-").toUpperCase();
-  const customer = quote?.customer ?? "Quote";
-  const jobName = quote?.jobName?.trim() || "—";
-  const defaultTitle = quote ? `${quote.customer} — ${quote.jobName}` : "Quote";
-  const status = quote?.status ?? "draft";
+export function QuoteDetail({ quote }: { quote: Quote }) {
+  const quoteId = quote.id;
+  const number = quote.number;
+  const customer = quote.customer || "Quote";
+  const jobName = quote.jobName?.trim() || "—";
+  const defaultTitle = `${quote.customer} — ${quote.jobName}`;
+  const status = quote.status;
 
   const [tab, setTab] = useState<QuoteTab>("Overview");
   const [title, setTitle] = useState(defaultTitle);
@@ -86,10 +86,10 @@ export function QuoteDetail({ quoteId }: { quoteId: string }) {
     return () => document.removeEventListener("mousedown", close);
   }, [menuOpen]);
 
-  const baseAmount = quote?.amount ?? 0;
+  const baseAmount = quote.amount;
   const tax = includeTax ? roundMoney(baseAmount * TAX_RATE) : 0;
   const total = roundMoney(baseAmount + tax);
-  const updatedAt = new Date(Date.now() - (quote?.updatedHoursAgo ?? 0) * 60 * 60 * 1000);
+  const updatedAt = new Date(Date.now() - quote.updatedHoursAgo * 60 * 60 * 1000);
   const followUp = addDays(updatedAt, 21);
   const expires = addDays(updatedAt, 30);
   const sentOn = status === "draft" ? null : updatedAt;
@@ -188,7 +188,7 @@ export function QuoteDetail({ quoteId }: { quoteId: string }) {
               <ContactLine icon={<Phone className="h-3.5 w-3.5" aria-hidden="true" />}>—</ContactLine>
               <ContactLine icon={<Mail className="h-3.5 w-3.5" aria-hidden="true" />}>—</ContactLine>
               <ContactLine icon={<MapPin className="h-3.5 w-3.5" aria-hidden="true" />}>
-                {quote?.address || "—"}
+                {quote.address || "—"}
               </ContactLine>
             </InfoCell>
             <InfoCell title="Job info">
@@ -196,7 +196,7 @@ export function QuoteDetail({ quoteId }: { quoteId: string }) {
                 Job Name: <span className="text-slate-900">{jobName}</span>
               </p>
               <p className="mt-2 text-sm text-slate-600">
-                Address: <span className="text-slate-900">{quote?.address || "—"}</span>
+                Address: <span className="text-slate-900">{quote.address || "—"}</span>
               </p>
             </InfoCell>
             <InfoCell title="Quote summary">
